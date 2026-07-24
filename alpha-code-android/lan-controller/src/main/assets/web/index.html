@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Alpha Mini LAN Control</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101317; color: #f4f7fa; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; }
+    main { width: min(92vw, 560px); }
+    .card { background: #1a2027; border: 1px solid #303944; border-radius: 18px; padding: 22px; }
+    h1 { margin-top: 0; font-size: 1.5rem; }
+    input, button { font: inherit; border-radius: 12px; border: 1px solid #44505e; }
+    input { box-sizing: border-box; width: 100%; padding: 13px; background: #11161b; color: white; }
+    button { min-height: 64px; background: #29333d; color: white; touch-action: none; cursor: pointer; }
+    button:active, button.active { background: #2b78ff; }
+    #pair { width: 100%; margin-top: 10px; min-height: 48px; }
+    .pad { margin: 24px auto; width: min(100%, 340px); display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    [data-dir="forward"] { grid-column: 2; }
+    [data-dir="left"] { grid-column: 1; grid-row: 2; }
+    #stop { grid-column: 2; grid-row: 2; background: #b3261e; font-weight: 800; }
+    [data-dir="right"] { grid-column: 3; grid-row: 2; }
+    [data-dir="backward"] { grid-column: 2; grid-row: 3; }
+    #status { min-height: 3em; color: #b7c1cc; }
+    .warning { color: #ffcf70; font-size: .9rem; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main class="card">
+  <h1>Alpha Mini · Wi-Fi Control</h1>
+  <section id="login">
+    <p>Nhập PIN 6 số đang hiển thị trên robot.</p>
+    <input id="pin" inputmode="numeric" maxlength="6" autocomplete="one-time-code" aria-label="PIN">
+    <button id="pair">Kết nối</button>
+  </section>
+  <section id="controls" hidden>
+    <p id="status">Đã kết nối.</p>
+    <div class="pad">
+      <button data-dir="forward" aria-label="Đi tới">▲</button>
+      <button data-dir="left" aria-label="Quay trái">◀</button>
+      <button id="stop" aria-label="Dừng khẩn cấp">STOP</button>
+      <button data-dir="right" aria-label="Quay phải">▶</button>
+      <button data-dir="backward" aria-label="Đi lùi">▼</button>
+    </div>
+    <p class="warning">Thả nút để dừng. Robot cũng tự dừng nếu mất tín hiệu quá 500 ms. Phím: W/A/S/D hoặc mũi tên.</p>
+  </section>
+</main>
+<script src="/movement-controller.js"></script>
+<script>
+  const state = { token: null };
+  const login = document.querySelector('#login');
+  const controls = document.querySelector('#controls');
+  const statusEl = document.querySelector('#status');
+  let pointerMovementActive = false;
+  let lastMoveStatusAt = -Infinity;
+  function showControls(show) { login.hidden = show; controls.hidden = !show; }
+  async function api(path, options = {}) {
+    const headers = {'Content-Type': 'application/json', ...(options.headers || {})};
+    if (state.token) headers.Authorization = `Bearer ${state.token}`;
+    const response = await fetch(path, {...options, headers, cache: 'no-store'});
+    const body = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      state.token = null; sessionStorage.removeItem('robotToken'); showControls(false);
+    }
+    if (!response.ok) throw new Error(body.error?.message || `HTTP ${response.status}`);
+    return body;
+  }
+  const movement = RobotMovement.createRelayController({
+    apiPing: () => api('/api/ping'),
+    apiPair: ({pin}) => api('/api/pair', {
+      method: 'POST', body: JSON.stringify({pin})
+    }).then(result => {
+      state.token = result.token;
+      sessionStorage.setItem('robotToken', result.token);
+      return result;
+    }),
+    apiStop: (reason, signal) => state.token
+      ? api('/api/stop', {
+        method: 'POST', keepalive: true, signal, body: JSON.stringify({reason})
+      })
+      : Promise.resolve(),
+    webSocketFactory: url => new WebSocket(url),
+    onEvent: event => {
+      if (event.type === 'ready') {
+        statusEl.textContent = 'Đã sẵn sàng · WebSocket relay 50 ms';
+      } else if (event.type === 'move_dispatched') {
+        // Avoid 20 console/DOM updates per second. DevTools logging can pause
+        // the browser event loop long enough to trip Android's 500 ms deadman.
+        if (event.elapsedMs - lastMoveStatusAt >= 250 || event.sequence === 1) {
+          lastMoveStatusAt = event.elapsedMs;
+          statusEl.textContent = `Đang chạy · lệnh #${event.sequence}`;
+        }
+      } else if (event.type === 'backpressure') {
+        statusEl.textContent = 'Wi-Fi đang nghẽn · robot đã dừng an toàn.';
+      } else if (event.type === 'http_stop_failed') {
+        state.token = null;
+        sessionStorage.removeItem('robotToken');
+        showControls(false);
+        statusEl.textContent = 'Không xác nhận được lệnh dừng khẩn cấp.';
+      } else if (event.type === 'socket_error' || event.type === 'socket_close') {
+        statusEl.textContent = 'Relay mất kết nối · robot đã dừng.';
+      }
+    }
+  });
+  async function pair() {
+    try {
+      await movement.pair(document.querySelector('#pin').value);
+      showControls(true); await refreshStatus();
+    } catch (error) { statusEl.textContent = error.message; alert(error.message); }
+  }
+  async function start(direction) {
+    if (!state.token || movement.snapshot().activeDirection === direction) return;
+    const directionButton = document.querySelector(`[data-dir="${direction}"]`);
+    if (!directionButton || directionButton.disabled) {
+      statusEl.textContent = 'Hướng di chuyển này chưa sẵn sàng.';
+      return;
+    }
+    document.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
+    document.querySelector(`[data-dir="${direction}"]`)?.classList.add('active');
+    try {
+      await movement.start(direction);
+    } catch (error) {
+      statusEl.textContent = error.message;
+      document.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
+    }
+  }
+  async function stop(reason = 'operator_stop') {
+    pointerMovementActive = false;
+    document.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
+    try { await movement.stop(reason); }
+    catch (error) { statusEl.textContent = error.message; }
+  }
+  async function refreshStatus() {
+    try {
+      const ping = await api('/api/ping');
+      document.querySelectorAll('[data-dir]').forEach(button => {
+        button.disabled = false;
+        button.title = '';
+      });
+      statusEl.textContent = ping.ready
+        ? 'Sẵn sàng ActionEx: W / A / S / D'
+        : 'Robot chưa sẵn sàng.';
+    } catch (error) { statusEl.textContent = error.message; }
+  }
+  document.querySelector('#pair').addEventListener('click', pair);
+  document.querySelector('#stop').addEventListener('pointerdown', event => {
+    event.preventDefault();
+    stop('emergency_button');
+  });
+  document.querySelectorAll('[data-dir]').forEach(button => {
+    button.addEventListener('pointerdown', event => {
+      event.preventDefault();
+      pointerMovementActive = true;
+      button.setPointerCapture(event.pointerId);
+      start(button.dataset.dir);
+    });
+    button.addEventListener('lostpointercapture', () => releasePointer('pointer_release'));
+  });
+  function releasePointer(reason) {
+    if (!pointerMovementActive) return;
+    pointerMovementActive = false;
+    stop(reason);
+  }
+  addEventListener('pointerup', () => releasePointer('pointer_release'));
+  addEventListener('pointercancel', () => releasePointer('pointer_cancel'));
+  addEventListener('blur', () => stop('blur'));
+  addEventListener('pagehide', () => stop('pagehide'));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stop('visibility_hidden');
+  });
+  const keys = {ArrowUp:'forward', w:'forward', ArrowDown:'backward', s:'backward',
+                ArrowLeft:'left', a:'left', ArrowRight:'right', d:'right'};
+  addEventListener('keydown', event => {
+    const direction = keys[event.key]; if (direction) { event.preventDefault(); start(direction); }
+    if (event.key === ' ') { event.preventDefault(); stop('spacebar'); }
+  });
+  addEventListener('keyup', event => { if (keys[event.key]) stop('key_release'); });
+  showControls(false);
+</script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alpha Mini Camera</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=phase04-lifecycle2">
+</head>
+<body>
+  <main id="cameraApp" class="camera-shell" data-robot-serial="__ALPHA_ROBOT_SERIAL__">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">ALPHA MINI · LIVE CAMERA</p>
+        <h1>Góc nhìn của robot</h1>
+      </div>
+      <div id="cameraState" class="state-badge" data-state="idle">
+        <span class="state-dot" aria-hidden="true"></span>
+        <span id="cameraStateLabel">Đang khởi tạo</span>
+      </div>
+    </header>
+
+    <section class="viewer-card" aria-labelledby="viewerTitle">
+      <div class="video-stage" aria-label="Video trực tiếp từ Alpha Mini">
+        <div id="alphaCameraVideo" class="video-render"></div>
+        <div id="cameraPlaceholder" class="video-placeholder">
+          <div class="scanner" aria-hidden="true"></div>
+          <p id="cameraMessage">Đang yêu cầu robot mở camera…</p>
+        </div>
+      </div>
+
+      <div class="viewer-footer">
+        <div class="session-copy">
+          <h2 id="viewerTitle">Camera trực tiếp</h2>
+          <p id="sessionMeta">Robot __ALPHA_ROBOT_SERIAL__ · chờ publisher</p>
+        </div>
+        <div class="actions">
+          <button id="btnCameraStart" class="button button-primary" type="button">Thử lại</button>
+          <button id="btnCameraRotate" class="button button-secondary" type="button">Xoay 90°</button>
+          <button id="btnCameraStop" class="button button-secondary" type="button" disabled>Dừng camera</button>
+        </div>
+      </div>
+    </section>
+
+    <p class="footnote">
+      Video đi trực tiếp qua Tencent TRTC. Trang này không kết nối Bluetooth,
+      không nhận phím WASD và không gửi lệnh di chuyển hoặc LED tới mBot.
+    </p>
+  </main>
+
+  <script src="https://unpkg.com/trtc-sdk-v5@5.18.3/trtc.js"></script>
+  <script src="camera-viewer.js?v=phase04-lifecycle2"></script>
+  <script src="app.js?v=phase04-lifecycle2"></script>
+</body>
+</html>

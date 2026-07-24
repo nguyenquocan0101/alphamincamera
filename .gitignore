@@ -1,0 +1,29 @@
+# IDE and OS
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# Android
+**/.gradle/
+**/build/
+**/local.properties
+*.apk
+
+# Python
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+*.py[cod]
+
+# Runtime and credentials
+**/.env
+**/.alpha-camera-relay.json
+artifacts/
+*.log
+*.jks
+*.keystore
+*.pk8
+*.pem
+*.key
+*dexdump*.txt

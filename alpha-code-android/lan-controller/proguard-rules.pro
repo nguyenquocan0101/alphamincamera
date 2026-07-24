@@ -1,0 +1,2 @@
+-keep class com.ubtrobot.** { *; }
+-dontwarn com.ubtrobot.**

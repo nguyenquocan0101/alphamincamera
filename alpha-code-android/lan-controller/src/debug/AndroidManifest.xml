@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <activity
+            android:name=".ActionExProbeActivity"
+            android:exported="true"
+            android:label="ActionEx Probe (DEBUG)"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <activity
+            android:name=".TrtcPreflightActivity"
+            android:exported="true"
+            android:label="TRTC Preflight (DEBUG)"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <activity
+            android:name=".TrtcPublisherLauncherActivity"
+            android:exported="true"
+            android:label="TRTC Publisher Launcher (DEBUG)"
+            android:permission="android.permission.DUMP"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+
+        <service
+            android:name=".TrtcHeadlessPreflightService"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:foregroundServiceType="camera" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            tools:replace="android:enabled" />
+    </application>
+
+</manifest>

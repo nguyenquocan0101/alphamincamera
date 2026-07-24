@@ -1,0 +1,104 @@
+apply plugin: 'com.android.application'
+
+def lanRuntimeProperty = { String key, String environmentKey, String defaultValue = "" ->
+    def projectValue = project.findProperty(key)
+    if (projectValue != null && !projectValue.toString().trim().isEmpty()) {
+        return projectValue.toString()
+    }
+    def localValue = getLocalProperty(key, '')
+    if (localValue != null && !localValue.toString().trim().isEmpty()) {
+        return localValue.toString()
+    }
+    def environmentValue = System.getenv(environmentKey)
+    return environmentValue == null || environmentValue.trim().isEmpty()
+            ? defaultValue : environmentValue
+}
+
+android {
+    namespace 'com.ubtrobot.mini.sdkdemo.lan'
+    compileSdkVersion 34
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    defaultConfig {
+        applicationId "com.ubtrobot.mini.sdkdemo"
+        minSdkVersion 24
+        targetSdkVersion 34
+        ndk {
+            abiFilters "armeabi-v7a", "arm64-v8a"
+        }
+        versionCode getLocalProperty('lan.versionCode', '1').toInteger()
+        versionName "1.0-lan-movement"
+        testInstrumentationRunner "android.support.test.runner.AndroidJUnitRunner"
+        buildConfigField "String", "LAN_RELAY_ROBOT_URL",
+                "\"${lanRuntimeProperty('lan.relay.robotUrl', 'ALPHA_LAN_RELAY_WS_URL')}\""
+        buildConfigField "String", "LAN_RELAY_HTTP_URL",
+                "\"${lanRuntimeProperty('lan.relay.httpUrl', 'ALPHA_LAN_RELAY_HTTP_URL')}\""
+        buildConfigField "String", "LAN_RELAY_KEY",
+                "\"${lanRuntimeProperty('lan.relay.key', 'ALPHA_RELAY_KEY')}\""
+        buildConfigField "int", "TRTC_SDK_APP_ID", "1400204751"
+    }
+
+    signingConfigs {
+        if (getLocalProperty('lan.signing.storeFile', '') &&
+                getLocalProperty('lan.signing.storePassword', '') &&
+                getLocalProperty('lan.signing.keyAlias', '') &&
+                getLocalProperty('lan.signing.keyPassword', '')) {
+            release {
+                storeFile rootProject.file(getLocalProperty('lan.signing.storeFile'))
+                storePassword getLocalProperty('lan.signing.storePassword')
+                keyAlias getLocalProperty('lan.signing.keyAlias')
+                keyPassword getLocalProperty('lan.signing.keyPassword')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix ".debug"
+            versionNameSuffix "-debug"
+        }
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.findByName('release') != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lintOptions {
+        abortOnError true
+    }
+
+    packagingOptions {
+        pickFirst 'lib/arm64-v8a/libc++_shared.so'
+    }
+}
+
+repositories {
+    google()
+    mavenCentral()
+    flatDir {
+        dirs '../app/libs'
+    }
+}
+
+dependencies {
+    implementation files('../app/libs/mini-outer-sdk-2.4.2.jar')
+    implementation files('../app/libs/protobuf-java-3.4.0.jar')
+    implementation(name: 'utillib-1.2.8', ext: 'aar')
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
+    implementation 'com.google.code.gson:gson:2.10.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.tencent.liteav:LiteAVSDK_TRTC:13.4.0.20472'
+
+    testImplementation 'junit:junit:4.13.2'
+}

@@ -97,10 +97,13 @@ function Restore-VideoLive {
     }
 }
 
-$script:Adb = Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'
+$androidSdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+$script:Adb = Join-Path $androidSdk 'platform-tools\adb.exe'
 if (-not (Test-Path -LiteralPath $script:Adb)) {
     throw "ADB was not found at $script:Adb"
 }
+$env:ANDROID_HOME = $androidSdk
+$env:ANDROID_SDK_ROOT = $androidSdk
 if ($Serial -notmatch '^[A-Za-z0-9._-]{1,64}$') {
     throw 'Serial format is invalid'
 }
@@ -196,9 +199,31 @@ try {
         }
     }
 
+    $videoLiveWasRunning = [bool](
+        (& $script:Adb -s $Serial shell pidof com.ubt.mini.videolive | Out-String).Trim()
+    )
+    Invoke-Adb shell am force-stop com.ubt.mini.videolive
+    $videoLiveStopped = $true
+    Wait-Until -FailureMessage 'VideoLive process did not stop' -Condition {
+        $pidText = (& $script:Adb -s $Serial shell pidof com.ubt.mini.videolive | Out-String).Trim()
+        return -not $pidText
+    }
+    Wait-Until -FailureMessage 'The robot camera still has an active owner' -Condition {
+        $cameraDump = Invoke-Adb shell dumpsys media.camera | Out-String
+        $active = [regex]::Match(
+            $cameraDump,
+            'Active Camera Clients:\s*(\[[\s\S]*?\])\s*Allowed users:'
+        )
+        return $active.Success -and $active.Groups[1].Value.Trim() -eq '[]'
+    }
+
     if (-not $relayRunning) {
         $relayScript = Join-Path $PSScriptRoot 'run-trtc-demo.ps1'
-        $spawnedRelay = Start-Process -FilePath (Get-Command pwsh).Source `
+        $relayShell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
+        if (-not $relayShell) {
+            $relayShell = (Get-Command powershell -ErrorAction Stop).Source
+        }
+        $spawnedRelay = Start-Process -FilePath $relayShell `
             -ArgumentList @(
                 '-NoProfile',
                 '-ExecutionPolicy',
@@ -243,24 +268,6 @@ try {
         } catch {
             return $false
         }
-    }
-
-    $videoLiveWasRunning = [bool](
-        (& $script:Adb -s $Serial shell pidof com.ubt.mini.videolive | Out-String).Trim()
-    )
-    Invoke-Adb shell am force-stop com.ubt.mini.videolive
-    $videoLiveStopped = $true
-    Wait-Until -FailureMessage 'VideoLive process did not stop' -Condition {
-        $pidText = (& $script:Adb -s $Serial shell pidof com.ubt.mini.videolive | Out-String).Trim()
-        return -not $pidText
-    }
-    Wait-Until -FailureMessage 'The robot camera still has an active owner' -Condition {
-        $cameraDump = Invoke-Adb shell dumpsys media.camera | Out-String
-        $active = [regex]::Match(
-            $cameraDump,
-            'Active Camera Clients:\s*(\[[\s\S]*?\])\s*Allowed users:'
-        )
-        return $active.Success -and $active.Groups[1].Value.Trim() -eq '[]'
     }
 
     if ($ownedRelayPid) {

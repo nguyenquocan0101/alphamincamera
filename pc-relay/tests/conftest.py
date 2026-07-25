@@ -25,8 +25,15 @@ class RelayEndpoint:
 @pytest.fixture(scope="session")
 def relay_endpoint(unused_tcp_port_factory) -> RelayEndpoint:
     from app import main
+    from app.config import RelayConfig
 
-    application = main.create_app() if hasattr(main, "create_app") else main.app
+    serial = "010058YUD18082406465"
+    relay_key = "test-relay-key"
+    application = main.create_app(RelayConfig(
+        expected_serial=serial,
+        relay_key=relay_key,
+        allowed_origin=None,
+    )) if hasattr(main, "create_app") else main.app
     port = unused_tcp_port_factory()
     config = uvicorn.Config(
         application,
@@ -51,8 +58,8 @@ def relay_endpoint(unused_tcp_port_factory) -> RelayEndpoint:
     try:
         yield RelayEndpoint(
             base_url=f"ws://127.0.0.1:{port}",
-            serial="010058YUD18082406465",
-            relay_key="test-relay-key",
+            serial=serial,
+            relay_key=relay_key,
         )
     finally:
         server.should_exit = True

@@ -13,6 +13,24 @@ the debug APK and explicit lifecycle operations.
 
 ## Local setup
 
+### One-click launcher
+
+Connect and authorize the Alpha Mini over USB, then double-click:
+
+```text
+pc-relay\Alpha Camera Launcher.cmd
+```
+
+Click **Start Camera**. The launcher detects the PC's active private IPv4 address, creates the
+Python environment when missing, configures the Android SDK environment, rebuilds and installs the
+APK, starts the relay, and opens `http://127.0.0.1:8765/mbot/` after the Android listener is online.
+
+The launcher uses `ALPHA_TRTC_CREDENTIAL_DUMP` when it is already configured. On the current demo
+machine it otherwise uses the existing local VideoLive audit dump. Credential material is never
+printed or committed.
+
+### Manual fallback
+
 ```powershell
 Set-Location .\pc-relay
 py -m venv .venv

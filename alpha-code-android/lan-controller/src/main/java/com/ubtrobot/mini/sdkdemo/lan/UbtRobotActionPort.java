@@ -18,7 +18,8 @@ public final class UbtRobotActionPort implements RobotActionPort {
 
     private final ActionApi actionApi;
     private volatile Map<MovementDirection, String> mappings = Collections.emptyMap();
-    private volatile Set<String> availableActionIds = Collections.emptySet();
+    private volatile Set<String> availableSystemActionIds = Collections.emptySet();
+    private volatile Set<String> availableCustomActionIds = Collections.emptySet();
     private volatile Map<String, String> movementCandidateDetails = Collections.emptyMap();
 
     public UbtRobotActionPort() {
@@ -33,7 +34,17 @@ public final class UbtRobotActionPort implements RobotActionPort {
 
     @Override
     public Set<String> availableActionIds() {
-        return availableActionIds;
+        return availableSystemActionIds;
+    }
+
+    @Override
+    public Set<String> availableSystemActionIds() {
+        return availableSystemActionIds;
+    }
+
+    @Override
+    public Set<String> availableCustomActionIds() {
+        return availableCustomActionIds;
     }
 
     @Override
@@ -43,17 +54,27 @@ public final class UbtRobotActionPort implements RobotActionPort {
 
     @Override
     public void playMovement(String actionId) {
-        actionApi.playAction(actionId, new ResponseListener<Void>() {
+        playAction(RobotCatalogEntry.Source.SYSTEM_ACTION, actionId);
+    }
+
+    @Override
+    public void playAction(RobotCatalogEntry.Source source, String actionId) {
+        ResponseListener<Void> listener = new ResponseListener<Void>() {
             @Override
             public void onResponseSuccess(Void ignored) {
-                Log.d(TAG, "Movement action completed: " + actionId);
+                Log.d(TAG, "Action completed [" + source + "]: " + actionId);
             }
 
             @Override
             public void onFailure(int code, String message) {
-                Log.e(TAG, "Movement action failed: " + code + " " + message);
+                Log.e(TAG, "Action failed [" + source + "]: " + code + " " + message);
             }
-        });
+        };
+        if (source == RobotCatalogEntry.Source.CUSTOM_ACTION) {
+            actionApi.playCustomizeAction(actionId, listener);
+            return;
+        }
+        actionApi.playAction(actionId, listener);
     }
 
     @Override
@@ -65,11 +86,13 @@ public final class UbtRobotActionPort implements RobotActionPort {
     public synchronized void refreshMappings() {
         try {
             List<Motion.Action> actions = actionApi.getActionList();
-            Set<String> ids = new LinkedHashSet<>();
+            List<Motion.Action> customActions = actionApi.getCustomizeActionList();
+            Set<String> systemIds = new LinkedHashSet<>();
+            Set<String> customIds = new LinkedHashSet<>();
             Map<String, String> details = new LinkedHashMap<>();
             if (actions != null) {
                 for (Motion.Action action : actions) {
-                    ids.add(action.getId());
+                    systemIds.add(action.getId());
                     String searchable = (
                             action.getId() + " " + action.getEnName() + " " + action.getDesc())
                             .toLowerCase(java.util.Locale.US);
@@ -89,11 +112,18 @@ public final class UbtRobotActionPort implements RobotActionPort {
                     }
                 }
             }
-            availableActionIds = Collections.unmodifiableSet(new LinkedHashSet<>(ids));
+            if (customActions != null) {
+                for (Motion.Action action : customActions) {
+                    customIds.add(action.getId());
+                }
+            }
+            availableSystemActionIds = Collections.unmodifiableSet(new LinkedHashSet<>(systemIds));
+            availableCustomActionIds = Collections.unmodifiableSet(new LinkedHashSet<>(customIds));
             movementCandidateDetails =
                     Collections.unmodifiableMap(new LinkedHashMap<>(details));
-            mappings = MovementPolicy.resolve(availableActionIds);
-            Log.i(TAG, "Available action IDs: " + availableActionIds);
+            mappings = MovementPolicy.resolve(availableSystemActionIds);
+            Log.i(TAG, "Available system action IDs: " + availableSystemActionIds);
+            Log.i(TAG, "Available custom action IDs: " + availableCustomActionIds);
             Log.i(TAG, "Movement candidate details: " + movementCandidateDetails);
             Log.i(TAG, "Movement mappings: " + mappings);
         } catch (RuntimeException error) {

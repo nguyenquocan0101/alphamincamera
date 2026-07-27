@@ -122,6 +122,18 @@ def test_cmd_launches_gui_script_in_sta_mode() -> None:
     assert "powershell.exe" in source
 
 
+def test_gui_timer_handles_empty_log_files_without_null_method_calls() -> None:
+    source = _read(GUI_SCRIPT)
+
+    assert "$output = ''" in source
+    assert "if (Test-Path -LiteralPath $stdoutPath)" in source
+    assert "$errorOutput = ''" in source
+    assert "if (Test-Path -LiteralPath $stderrPath)" in source
+    assert '$logBox.Text = "$output$errorOutput".Trim()' in source
+    assert "$statusLabel.Text = \"Launcher error: $($_.Exception.Message)\"" in source
+    assert "-Id $workerProcess.Id" in source
+
+
 def test_launcher_sources_do_not_embed_private_key_material() -> None:
     combined = "\n".join(
         _read(path) for path in (START_SCRIPT, GUI_SCRIPT, CMD_LAUNCHER)

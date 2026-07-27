@@ -5,8 +5,11 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.ubtrobot.commons.Priority;
 
 import fi.iki.elonen.NanoHTTPD;
 
@@ -16,15 +19,22 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicReference;
 
 public final class LanHttpServer extends NanoHTTPD {
     public interface StopRequest {
         boolean stop(long timeoutMs);
+    }
+
+    public interface MotorCommandGate {
+        boolean dispatch(Runnable command);
     }
     private static final String TAG = "LanHttpServer";
     private static final int PORT = 8080;
@@ -41,6 +51,8 @@ public final class LanHttpServer extends NanoHTTPD {
     private final String relayUrl;
     private final String robotSerial;
     private final CameraSnapshotCoordinator cameraSnapshots;
+    private final UbtRobotMotorPort motors;
+    private final MotorCommandGate motorCommandGate;
     private final Semaphore publicBodySlots = new Semaphore(2, true);
     private final Semaphore protectedBodySlots =
             new Semaphore(PROTECTED_BODY_CAPACITY, true);
@@ -53,7 +65,7 @@ public final class LanHttpServer extends NanoHTTPD {
         this(context, pinStore, auth, movement, timeoutMs -> {
             movement.emergencyStop();
             return true;
-        }, "", "", null);
+        }, "", "", null, null);
     }
 
     public LanHttpServer(
@@ -85,6 +97,38 @@ public final class LanHttpServer extends NanoHTTPD {
             String relayUrl,
             String robotSerial,
             CameraSnapshotCoordinator cameraSnapshots) {
+        this(context, pinStore, auth, movement, revokeAuthority, relayUrl, robotSerial,
+                cameraSnapshots, null);
+    }
+
+    public LanHttpServer(
+            Context context,
+            PinStore pinStore,
+            AuthManager auth,
+            SafeMovementController movement,
+            StopRequest revokeAuthority,
+            String relayUrl,
+            String robotSerial,
+            CameraSnapshotCoordinator cameraSnapshots,
+            UbtRobotMotorPort motors) {
+        this(context, pinStore, auth, movement, revokeAuthority, relayUrl, robotSerial,
+                cameraSnapshots, motors, command -> {
+                    command.run();
+                    return true;
+                });
+    }
+
+    public LanHttpServer(
+            Context context,
+            PinStore pinStore,
+            AuthManager auth,
+            SafeMovementController movement,
+            StopRequest revokeAuthority,
+            String relayUrl,
+            String robotSerial,
+            CameraSnapshotCoordinator cameraSnapshots,
+            UbtRobotMotorPort motors,
+            MotorCommandGate motorCommandGate) {
         super(PORT);
         this.context = context.getApplicationContext();
         this.pinStore = pinStore;
@@ -97,6 +141,8 @@ public final class LanHttpServer extends NanoHTTPD {
         this.relayUrl = relayUrl == null ? "" : relayUrl.trim();
         this.robotSerial = robotSerial == null ? "" : robotSerial.trim();
         this.cameraSnapshots = cameraSnapshots;
+        this.motors = motors;
+        this.motorCommandGate = motorCommandGate == null ? command -> false : motorCommandGate;
     }
 
     public void startServer() throws IOException {
@@ -149,9 +195,25 @@ public final class LanHttpServer extends NanoHTTPD {
                 body.put("movementCandidateDetails", movement.movementCandidateDetails());
                 body.put("relayUrl", relayUrl);
                 body.put("serial", robotSerial);
+                if (motors != null) {
+                    body.put("motorInventory", motors.inventorySnapshot());
+                }
                 Response response = json(Response.Status.OK, body);
                 addCameraCors(response);
                 return response;
+            }
+            if (Method.GET.equals(session.getMethod()) && "/api/debug/motors".equals(uri)) {
+                return json(Response.Status.OK,
+                        motors == null ? Collections.singletonMap("status", "unavailable")
+                                : motors.inventorySnapshot());
+            }
+            if (Method.GET.equals(session.getMethod()) && "/api/debug/motors/angles".equals(uri)) {
+                List<Integer> ids = parseIds(session.getParms().get("ids"));
+                boolean acdump = "1".equals(session.getParms().get("acdump"))
+                        || "true".equalsIgnoreCase(session.getParms().get("acdump"));
+                return json(Response.Status.OK,
+                        motors == null ? Collections.singletonMap("status", "unavailable")
+                                : motors.readAngles(ids, acdump));
             }
             if (Method.POST.equals(session.getMethod()) && "/api/pair".equals(uri)) {
                 Response response = pair(session, requestId);
@@ -171,6 +233,9 @@ public final class LanHttpServer extends NanoHTTPD {
             }
             if (Method.GET.equals(session.getMethod()) && "/api/camera/snapshot".equals(uri)) {
                 return cameraSnapshot(session, requestId);
+            }
+            if (Method.POST.equals(session.getMethod()) && "/api/debug/motors/move".equals(uri)) {
+                return motorMove(session);
             }
             if (movementRouteStatus(session.getMethod().name(), uri) == 410) {
                 consumeOptionalJsonBody(session);
@@ -316,6 +381,81 @@ public final class LanHttpServer extends NanoHTTPD {
         } finally {
             protectedBodySlots.release();
         }
+    }
+
+    private Response motorMove(IHTTPSession session) throws Exception {
+        if (motors == null) {
+            return json(Response.Status.SERVICE_UNAVAILABLE,
+                    Collections.singletonMap("status", "unavailable"));
+        }
+        JsonObject body = parseJson(session);
+        ArrayList<UbtRobotMotorPort.MotorMoveCommand> commands = new ArrayList<>();
+        if (body.has("commands") && body.get("commands").isJsonArray()) {
+            JsonArray array = body.getAsJsonArray("commands");
+            for (JsonElement element : array) {
+                if (element != null && element.isJsonObject()) {
+                    commands.add(parseMotorCommand(element.getAsJsonObject()));
+                }
+            }
+        } else {
+            commands.add(parseMotorCommand(body));
+        }
+        Priority priority = parsePriority(body.has("priority")
+                ? body.get("priority").getAsString() : null);
+        AtomicReference<Map<String, Object>> result = new AtomicReference<>();
+        if (!motorCommandGate.dispatch(
+                () -> result.set(motors.moveAbsolute(commands, priority)))) {
+            return error(
+                    Response.Status.CONFLICT,
+                    "locked_forward_active",
+                    "Motor commands are blocked while locked-forward owns movement",
+                    UUID.randomUUID().toString());
+        }
+        return json(Response.Status.OK, result.get());
+    }
+
+    private UbtRobotMotorPort.MotorMoveCommand parseMotorCommand(JsonObject body) {
+        if (!body.has("motorId") || !body.has("angle")) {
+            throw new IllegalArgumentException("motorId and angle are required");
+        }
+        int runTimeMs = body.has("runTimeMs") ? body.get("runTimeMs").getAsInt() : 800;
+        boolean interrupted = body.has("interrupted") && body.get("interrupted").getAsBoolean();
+        return new UbtRobotMotorPort.MotorMoveCommand(
+                body.get("motorId").getAsInt(),
+                body.get("angle").getAsInt(),
+                runTimeMs,
+                interrupted);
+    }
+
+    private static Priority parsePriority(String value) {
+        if (value == null) {
+            return Priority.HIGH;
+        }
+        String normalized = value.trim().toUpperCase(java.util.Locale.US);
+        try {
+            return Priority.valueOf(normalized);
+        } catch (IllegalArgumentException ignored) {
+            return Priority.HIGH;
+        }
+    }
+
+    private static List<Integer> parseIds(String csv) {
+        if (csv == null || csv.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        ArrayList<Integer> ids = new ArrayList<>();
+        for (String token : csv.split(",")) {
+            String trimmed = token.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                ids.add(Integer.parseInt(trimmed));
+            } catch (NumberFormatException ignored) {
+                // Ignore bad tokens and keep the rest.
+            }
+        }
+        return ids;
     }
 
     private Response accepted(String kind) {

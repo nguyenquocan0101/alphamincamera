@@ -82,7 +82,9 @@ class RelayState:
             if old_browser is not None and old_browser is not browser:
                 if robot is not None and old_session:
                     await self._send_control(robot, {"type": "browser_close", "sessionId": old_session, "reason": "replaced"})
-                self._schedule_close(old_browser)
+                # Keep the superseded transport open but detached. Closing it
+                # makes an older page auto-reconnect and replace the new page,
+                # creating an endless browser replacement / robot stop loop.
             # A newer browser may have replaced this one while the close
             # control was blocked.  Re-check identity before emitting open.
             if robot is not None:

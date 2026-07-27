@@ -1,0 +1,36 @@
+#alpha-mini-mblock-camera {
+  position: absolute;
+  display: none;
+  overflow: hidden;
+  z-index: 2;
+  border-radius: 7px;
+  background: #020406;
+  box-shadow: inset 0 0 0 1px rgba(17, 160, 255, 0.28);
+  pointer-events: none;
+}
+
+#alpha-mini-mblock-camera[data-visible="true"] {
+  display: block;
+}
+
+#alpha-mini-mblock-camera iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #020406;
+  pointer-events: none;
+}
+
+#alpha-mini-mblock-camera .alpha-camera-label {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: rgba(2, 4, 6, 0.72);
+  color: #69e3b1;
+  font: 600 10px/1.1 system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}

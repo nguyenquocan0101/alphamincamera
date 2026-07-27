@@ -17,7 +17,12 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 
+import com.google.gson.JsonObject;
+
+import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Collections;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -36,8 +41,11 @@ public final class RobotLanService extends Service {
     private LanHttpServer server;
     private Handler mainHandler;
     private UbtRobotActionPort robot;
+    private UbtRobotMotorPort motors;
+    private UbtLockedForwardRuntime lockedForwardRuntime;
+    private LockedForwardController lockedForward;
     private RobotRelayClient relayClient;
-    private RelayAuthorityCoordinator relayAuthority;
+    private volatile RelayAuthorityCoordinator relayAuthority;
     private PublisherCommandPoller publisherCommandPoller;
     private RuntimeLockGuard runtimeLocks;
     private String robotSerial;
@@ -65,6 +73,23 @@ public final class RobotLanService extends Service {
         }
     };
 
+    private void stopRobotOutputs(String reason) {
+        try {
+            if (movement != null) {
+                movement.emergencyStop();
+            }
+        } catch (RuntimeException error) {
+            Log.e(TAG, "movement emergency stop failed: " + reason, error);
+        }
+        try {
+            if (robot != null) {
+                robot.stop();
+            }
+        } catch (RuntimeException error) {
+            Log.e(TAG, "robot action stop failed: " + reason, error);
+        }
+    }
+
     public static void start(Context context, String action) {
         Intent intent = new Intent(context, RobotLanService.class).setAction(action);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -83,6 +108,25 @@ public final class RobotLanService extends Service {
         try {
             acquireRuntimeLocks();
             robot = new UbtRobotActionPort();
+            motors = new UbtRobotMotorPort();
+            ManagedLockedArmActionStore lockedActionStore =
+                    ManagedLockedArmActionStore.forRobot(
+                            new File("/system/files/actions/move_forward_avatar.ubx"),
+                            new File("/sdcard/customize/actions"),
+                            new File(getFilesDir(), "locked-forward-manifest-v1.tsv"));
+            lockedActionStore.reconcile();
+            lockedForwardRuntime =
+                    new UbtLockedForwardRuntime(this, motors, lockedActionStore);
+            lockedForward = new LockedForwardController(
+                    lockedForwardRuntime,
+                    (task, delayMillis) ->
+                            mainHandler.postDelayed(task, delayMillis),
+                    status -> {
+                        RelayAuthorityCoordinator coordinator = relayAuthority;
+                        if (coordinator != null) {
+                            coordinator.publishLockedForwardStatus(status);
+                        }
+                    });
             movement = new SafeMovementController(
                     new ActuationEpoch(),
                     new AndroidMainThreadDispatcher(),
@@ -110,8 +154,19 @@ public final class RobotLanService extends Service {
                     BuildConfig.LAN_RELAY_ROBOT_URL,
                     robotSerial,
                     new CameraSnapshotCoordinator(new FallbackCameraSnapshotPort(
-                            new UbtTakePicSnapshotPort(), new AndroidCameraSnapshotPort(this))));
+                            new UbtTakePicSnapshotPort(), new AndroidCameraSnapshotPort(this))),
+                    motors,
+                    command -> {
+                        if (lockedForward == null) {
+                            command.run();
+                            return true;
+                        }
+                        return lockedForward.dispatchManualWhenIdle(command);
+                    });
             server.startServer();
+            if (motors != null) {
+                mainHandler.postDelayed(motors::logInventory, 2_000L);
+            }
             startRelayClient();
             startPublisherCommandPoller();
             mainHandler.postDelayed(relayWatchdog, 100L);
@@ -148,6 +203,8 @@ public final class RobotLanService extends Service {
             }
             if (relayAuthority != null) {
                 relayAuthority.revoke("service_destroy");
+            } else if (lockedForward != null) {
+                lockedForward.authorityLost();
             }
             if (server != null) {
                 server.stop();
@@ -161,6 +218,10 @@ public final class RobotLanService extends Service {
             }
             if (movement != null) {
                 movement.close();
+            }
+            if (lockedForwardRuntime != null) {
+                lockedForwardRuntime.close();
+                lockedForwardRuntime = null;
             }
         } finally {
             releaseRuntimeLocks();
@@ -296,7 +357,16 @@ public final class RobotLanService extends Service {
                                 relayAuthority.onBrowserClose(generation, envelope.sessionId());
                             }
                         } catch (IllegalArgumentException error) {
-                            relayAuthority.revoke("invalid_browser_frame");
+                            System.out.println(
+                                    "RelayEnvelopeTrace"
+                                            + " error=" + error.getMessage()
+                                            + " length="
+                                            + (text == null
+                                                    ? -1
+                                                    : text.getBytes(StandardCharsets.UTF_8).length));
+                            // RobotRelayClient validated this exact immutable text before
+                            // delivering it. A second-pass decode failure must not revoke
+                            // an otherwise valid browser generation; discard only this frame.
                         }
                     }
 
@@ -309,7 +379,7 @@ public final class RobotLanService extends Service {
                 });
         coordinatorRef[0] = coordinator;
         relayAuthority = new RelayAuthorityCoordinator(
-                auth::isAuthorized,
+                bearer -> auth.isAuthorized(bearer) || isConfiguredRelayBearer(bearer),
                 new RelayAuthorityCoordinator.Authority() {
                     @Override
                     public String beginInitialLease() {
@@ -326,28 +396,154 @@ public final class RobotLanService extends Service {
 
                     @Override
                     public void submitMove(String leaseId, long sequence, double x, double y) {
-                        movement.submit(leaseId, sequence, x, y);
+                        if (lockedForward == null) {
+                            movement.submit(leaseId, sequence, x, y);
+                            return;
+                        }
+                        boolean dispatched = lockedForward.dispatchManualWhenIdle(
+                                () -> movement.submit(leaseId, sequence, x, y));
+                        if (!dispatched) {
+                            throw new IllegalStateException(
+                                    "locked-forward owns movement");
+                        }
+                    }
+
+                    @Override
+                    public LockedForwardController.SubmitOutcome startLockedForward(
+                            String holdId,
+                            long generation,
+                            long sequence,
+                            String poseId,
+                            LockedArmActionCompiler.ArmPose pose) {
+                        if (lockedForward == null) {
+                            throw new IllegalStateException(
+                                    "locked-forward controller unavailable");
+                        }
+                        return lockedForward.start(
+                                holdId, generation, sequence, poseId, pose);
+                    }
+
+                    @Override
+                    public LockedForwardController.SubmitOutcome heartbeatLockedForward(
+                            String holdId,
+                            long generation,
+                            long sequence) {
+                        if (lockedForward == null) {
+                            throw new IllegalStateException(
+                                    "locked-forward controller unavailable");
+                        }
+                        return lockedForward.heartbeat(
+                                holdId, generation, sequence);
+                    }
+
+                    @Override
+                    public LockedForwardController.SubmitOutcome releaseLockedForward(
+                            String holdId,
+                            long generation,
+                            long sequence) {
+                        if (lockedForward == null) {
+                            throw new IllegalStateException(
+                                    "locked-forward controller unavailable");
+                        }
+                        return lockedForward.release(
+                                holdId, generation, sequence);
+                    }
+
+                    @Override
+                    public void lockedForwardAuthorityLost(long generation) {
+                        if (lockedForward != null) {
+                            lockedForward.authorityLost(generation);
+                        }
+                    }
+
+                    @Override
+                    public boolean supportsAction(
+                            RobotCatalogEntry.Source source,
+                            String actionId) {
+                        return robot != null && robot.supportsAction(source, actionId);
+                    }
+
+                    @Override
+                    public void playAction(
+                            RobotCatalogEntry.Source source,
+                            String actionId) {
+                        if (robot == null) {
+                            throw new IllegalStateException("robot action port unavailable");
+                        }
+                        if (lockedForward == null) {
+                            robot.playAction(source, actionId);
+                            return;
+                        }
+                        boolean dispatched = lockedForward.dispatchManualWhenIdle(
+                                () -> robot.playAction(source, actionId));
+                        if (!dispatched) {
+                            throw new IllegalStateException(
+                                    "locked-forward owns movement");
+                        }
+                    }
+
+                    @Override
+                    public JsonObject readArmPose() {
+                        if (motors == null) {
+                            JsonObject unavailable = new JsonObject();
+                            unavailable.addProperty("type", "arm_snapshot");
+                            unavailable.addProperty("status", "error");
+                            unavailable.addProperty("code", "arm_motor_port_unavailable");
+                            unavailable.addProperty("message", "Motor port unavailable");
+                            return unavailable;
+                        }
+                        return motors.readArmPoseJson();
+                    }
+
+                    @Override
+                    public JsonObject moveArmPose(
+                            java.util.List<UbtRobotMotorPort.MotorMoveCommand> commands,
+                            String label) {
+                        if (motors == null) {
+                            JsonObject unavailable = new JsonObject();
+                            unavailable.addProperty("type", "arm_move_result");
+                            unavailable.addProperty("status", "error");
+                            unavailable.addProperty("code", "arm_motor_port_unavailable");
+                            unavailable.addProperty("message", "Motor port unavailable");
+                            return unavailable;
+                        }
+                        final JsonObject[] result = new JsonObject[1];
+                        Runnable command = () -> result[0] = motors.moveArmPoseJson(
+                                commands == null ? Collections.emptyList() : commands,
+                                label);
+                        if (lockedForward == null) {
+                            command.run();
+                        } else if (!lockedForward.dispatchManualWhenIdle(command)) {
+                            throw new IllegalStateException(
+                                    "locked-forward owns movement");
+                        }
+                        return result[0];
                     }
 
                     @Override
                     public void revoke(String reason) {
-                        movement.emergencyStop();
+                        stopRobotOutputs(reason);
                     }
                 },
                 (reason, deadlineMs, acknowledged, timedOut) -> {
-                    movement.emergencyStop();
+                    stopRobotOutputs(reason);
                     AtomicBoolean completed = new AtomicBoolean();
                     long token = barrierTokens.incrementAndGet();
-                    mainHandler.post(() -> {
-                        if (completed.compareAndSet(false, true)) {
-                            acknowledged.run();
-                        }
-                    });
-                    mainHandler.postDelayed(() -> {
-                        if (completed.compareAndSet(false, true)) {
-                            timedOut.run();
-                        }
-                    }, deadlineMs);
+                    Thread waiter = new Thread(() -> {
+                        boolean stopped = lockedForward == null
+                                || lockedForward.awaitQuiescent(deadlineMs);
+                        mainHandler.post(() -> {
+                            if (completed.compareAndSet(false, true)) {
+                                if (stopped) {
+                                    acknowledged.run();
+                                } else {
+                                    timedOut.run();
+                                }
+                            }
+                        });
+                    }, "AlphaLockedForwardStopBarrier");
+                    waiter.setDaemon(true);
+                    waiter.start();
                     return token;
                 },
                 SystemClock::elapsedRealtime,
@@ -366,6 +562,21 @@ public final class RobotLanService extends Service {
                 coordinator,
                 coordinator);
         relayClient.start();
+    }
+
+    private static boolean isConfiguredRelayBearer(String bearer) {
+        if (bearer == null || !bearer.startsWith("Bearer ")) {
+            return false;
+        }
+        String configured = BuildConfig.LAN_RELAY_KEY == null
+                ? "" : BuildConfig.LAN_RELAY_KEY.trim();
+        String supplied = bearer.substring("Bearer ".length()).trim();
+        if (configured.isEmpty() || supplied.isEmpty()) {
+            return false;
+        }
+        return MessageDigest.isEqual(
+                configured.getBytes(StandardCharsets.UTF_8),
+                supplied.getBytes(StandardCharsets.UTF_8));
     }
 
     private void startPublisherCommandPoller() {

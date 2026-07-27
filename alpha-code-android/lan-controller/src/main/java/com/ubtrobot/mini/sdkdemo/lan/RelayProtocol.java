@@ -2,7 +2,6 @@ package com.ubtrobot.mini.sdkdemo.lan;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import okio.ByteString;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -11,11 +10,18 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Wire limits and envelope helpers shared by the Android relay client. */
 public final class RelayProtocol {
     public static final int MAX_INNER_BYTES = 1024;
     public static final int MAX_OUTER_BYTES = 2048;
+    private static final char[] BASE64_ALPHABET =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+                    .toCharArray();
 
     private RelayProtocol() {
     }
@@ -24,6 +30,9 @@ public final class RelayProtocol {
         ACTION_START,
         UNSAFE_CONFIRM,
         MOVEMENT_START,
+        LOCKED_FORWARD_START,
+        LOCKED_FORWARD_HEARTBEAT,
+        LOCKED_FORWARD_RELEASE,
         MOVE,
         STOP
     }
@@ -37,9 +46,29 @@ public final class RelayProtocol {
         private final long sequence;
         private final double x;
         private final double y;
+        private final String holdId;
+        private final long generation;
+        private final String poseId;
+        private final LockedArmActionCompiler.ArmPose armPose;
 
         private ActuationFrame(ActuationType type, RobotCatalogEntry.Source source, String actionId,
                                String leaseId, long sequence, double x, double y) {
+            this(type, source, actionId, leaseId, sequence, x, y,
+                    null, -1L, null, null);
+        }
+
+        private ActuationFrame(
+                ActuationType type,
+                RobotCatalogEntry.Source source,
+                String actionId,
+                String leaseId,
+                long sequence,
+                double x,
+                double y,
+                String holdId,
+                long generation,
+                String poseId,
+                LockedArmActionCompiler.ArmPose armPose) {
             this.type = type;
             this.source = source;
             this.actionId = actionId;
@@ -47,6 +76,10 @@ public final class RelayProtocol {
             this.sequence = sequence;
             this.x = x;
             this.y = y;
+            this.holdId = holdId;
+            this.generation = generation;
+            this.poseId = poseId;
+            this.armPose = armPose;
         }
 
         public ActuationType type() { return type; }
@@ -56,6 +89,10 @@ public final class RelayProtocol {
         public long sequence() { return sequence; }
         public double x() { return x; }
         public double y() { return y; }
+        public String holdId() { return holdId; }
+        public long generation() { return generation; }
+        public String poseId() { return poseId; }
+        public LockedArmActionCompiler.ArmPose armPose() { return armPose; }
     }
 
     public static ActuationFrame parseActuationFrame(String text, RobotCatalogSnapshot catalog) {
@@ -65,6 +102,11 @@ public final class RelayProtocol {
         try {
             JsonObject frame = JsonParser.parseString(text).getAsJsonObject();
             String rawType = stringProperty(frame, "type");
+            if ("locked_forward_start".equals(rawType)
+                    || "locked_forward_heartbeat".equals(rawType)
+                    || "locked_forward_release".equals(rawType)) {
+                return parseLockedForwardFrame(frame, rawType);
+            }
             if ("action_start".equals(rawType)) {
                 RobotCatalogEntry.Source source = sourceProperty(frame);
                 String actionId = requiredNonBlank(frame, "actionId");
@@ -100,6 +142,39 @@ public final class RelayProtocol {
         }
     }
 
+    private static ActuationFrame parseLockedForwardFrame(
+            JsonObject frame,
+            String rawType) {
+        final ActuationType type;
+        final Set<String> allowed;
+        if ("locked_forward_start".equals(rawType)) {
+            type = ActuationType.LOCKED_FORWARD_START;
+            allowed = new HashSet<>(Arrays.asList(
+                    "type", "holdId", "generation", "seq", "poseId", "commands"));
+        } else if ("locked_forward_heartbeat".equals(rawType)) {
+            type = ActuationType.LOCKED_FORWARD_HEARTBEAT;
+            allowed = new HashSet<>(Arrays.asList(
+                    "type", "holdId", "generation", "seq"));
+        } else {
+            type = ActuationType.LOCKED_FORWARD_RELEASE;
+            allowed = new HashSet<>(Arrays.asList(
+                    "type", "holdId", "generation", "seq"));
+        }
+        requireExactFields(frame, allowed);
+        String holdId = boundedIdentifier(frame, "holdId");
+        long generation = positiveLong(frame, "generation");
+        long sequence = nonNegativeLong(frame, "seq");
+        String poseId = null;
+        LockedArmActionCompiler.ArmPose armPose = null;
+        if (type == ActuationType.LOCKED_FORWARD_START) {
+            poseId = boundedIdentifier(frame, "poseId");
+            armPose = exactArmPose(frame);
+        }
+        return new ActuationFrame(
+                type, null, null, null, sequence, 0d, 0d,
+                holdId, generation, poseId, armPose);
+    }
+
     public static final class BrowserEnvelope {
         private final String type;
         private final String sessionId;
@@ -132,8 +207,8 @@ public final class RelayProtocol {
         if (!"browser_text".equals(type)) {
             return new BrowserEnvelope(type, session, new byte[0]);
         }
-        ByteString payload = ByteString.decodeBase64(stringProperty(envelope, "payloadB64"));
-        return new BrowserEnvelope(type, session, payload.toByteArray());
+        byte[] payload = decodeBase64(stringProperty(envelope, "payloadB64"));
+        return new BrowserEnvelope(type, session, payload);
     }
 
     public static String buildRobotUrl(String relayBaseUrl, String serial) {
@@ -176,7 +251,9 @@ public final class RelayProtocol {
         JsonObject envelope = new JsonObject();
         envelope.addProperty("type", "browser_text");
         envelope.addProperty("sessionId", sessionId);
-        envelope.addProperty("payloadB64", ByteString.of(payload).base64());
+        envelope.addProperty(
+                "payloadB64",
+                encodeBase64(payload));
         String encoded = envelope.toString();
         requireOuterSize(encoded);
         return encoded;
@@ -194,12 +271,8 @@ public final class RelayProtocol {
                     || !sessionId.equals(stringProperty(envelope, "sessionId"))) {
                 throw new IllegalArgumentException("invalid relay envelope");
             }
-            ByteString decoded = ByteString.decodeBase64(
+            byte[] payload = decodeBase64(
                     stringProperty(envelope, "payloadB64"));
-            if (decoded == null) {
-                throw new IllegalArgumentException("invalid payload");
-            }
-            byte[] payload = decoded.toByteArray();
             requireInnerSize(payload);
             validateUtf8(payload);
             return payload;
@@ -224,12 +297,8 @@ public final class RelayProtocol {
             String sessionId = stringProperty(envelope, "sessionId");
             requireSession(sessionId);
             if ("browser_text".equals(type)) {
-                ByteString decoded = ByteString.decodeBase64(
+                byte[] payload = decodeBase64(
                         stringProperty(envelope, "payloadB64"));
-                if (decoded == null) {
-                    throw new IllegalArgumentException("invalid payload");
-                }
-                byte[] payload = decoded.toByteArray();
                 requireInnerSize(payload);
                 validateUtf8(payload);
             }
@@ -311,12 +380,89 @@ public final class RelayProtocol {
                 || !object.get(name).getAsJsonPrimitive().isNumber()) {
             throw new IllegalArgumentException("missing " + name);
         }
-        double value = object.get(name).getAsDouble();
-        if (!Double.isFinite(value) || value < 0d || Math.rint(value) != value
-                || value > Long.MAX_VALUE) {
+        final long value;
+        try {
+            value = new BigDecimal(object.get(name).getAsString()).longValueExact();
+        } catch (ArithmeticException | NumberFormatException error) {
             throw new IllegalArgumentException("invalid " + name);
         }
-        return (long) value;
+        if (value < 0L) {
+            throw new IllegalArgumentException("invalid " + name);
+        }
+        return value;
+    }
+
+    private static long positiveLong(JsonObject object, String name) {
+        long value = nonNegativeLong(object, name);
+        if (value <= 0L) {
+            throw new IllegalArgumentException("invalid " + name);
+        }
+        return value;
+    }
+
+    private static String boundedIdentifier(JsonObject object, String name) {
+        String value = requiredNonBlank(object, name);
+        if (value.getBytes(StandardCharsets.UTF_8).length > 128) {
+            throw new IllegalArgumentException(name + " exceeds limit");
+        }
+        return value;
+    }
+
+    private static LockedArmActionCompiler.ArmPose exactArmPose(JsonObject object) {
+        if (!object.has("commands") || !object.get("commands").isJsonArray()) {
+            throw new IllegalArgumentException("commands are required");
+        }
+        if (object.getAsJsonArray("commands").size() != 4) {
+            throw new IllegalArgumentException("commands must contain motors 1 through 4");
+        }
+        int[] angles = new int[5];
+        boolean[] seen = new boolean[5];
+        for (int index = 0; index < object.getAsJsonArray("commands").size(); index++) {
+            if (!object.getAsJsonArray("commands").get(index).isJsonObject()) {
+                throw new IllegalArgumentException("invalid motor command");
+            }
+            JsonObject command =
+                    object.getAsJsonArray("commands").get(index).getAsJsonObject();
+            requireExactFields(command,
+                    new HashSet<>(Arrays.asList("motorId", "angle")));
+            int motorId = exactInt(command, "motorId");
+            int angle = exactInt(command, "angle");
+            if (motorId < 1 || motorId > 4 || seen[motorId]) {
+                throw new IllegalArgumentException("commands must contain unique motors 1 through 4");
+            }
+            if (angle < 0 || angle > 240) {
+                throw new IllegalArgumentException("arm angle must be between 0 and 240");
+            }
+            seen[motorId] = true;
+            angles[motorId] = angle;
+        }
+        for (int motorId = 1; motorId <= 4; motorId++) {
+            if (!seen[motorId]) {
+                throw new IllegalArgumentException("commands are missing motor " + motorId);
+            }
+        }
+        return LockedArmActionCompiler.ArmPose.of(
+                angles[1], angles[2], angles[3], angles[4]);
+    }
+
+    private static int exactInt(JsonObject object, String name) {
+        if (!object.has(name) || !object.get(name).isJsonPrimitive()
+                || !object.get(name).getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException("missing " + name);
+        }
+        final int value;
+        try {
+            value = new BigDecimal(object.get(name).getAsString()).intValueExact();
+        } catch (ArithmeticException | NumberFormatException error) {
+            throw new IllegalArgumentException("invalid " + name);
+        }
+        return value;
+    }
+
+    private static void requireExactFields(JsonObject object, Set<String> allowed) {
+        if (!object.keySet().equals(allowed)) {
+            throw new IllegalArgumentException("locked-forward frame contains unknown or missing fields");
+        }
     }
 
     private static double finiteAxis(JsonObject object, String name) {
@@ -337,9 +483,92 @@ public final class RelayProtocol {
         }
     }
 
+    private static byte[] decodeBase64(String encoded) {
+        if (encoded == null || encoded.length() % 4 == 1) {
+            throw new IllegalArgumentException("invalid payload");
+        }
+        int originalLength = encoded.length();
+        int paddedLength = (originalLength + 3) & ~3;
+        byte[] decoded = new byte[paddedLength / 4 * 3];
+        int output = 0;
+        for (int offset = 0; offset < paddedLength; offset += 4) {
+            int c0 = base64Value(charAtOrPadding(encoded, offset));
+            int c1 = base64Value(charAtOrPadding(encoded, offset + 1));
+            char raw2 = charAtOrPadding(encoded, offset + 2);
+            char raw3 = charAtOrPadding(encoded, offset + 3);
+            boolean pad2 = raw2 == '=';
+            boolean pad3 = raw3 == '=';
+            boolean last = offset + 4 == paddedLength;
+            if (c0 < 0 || c1 < 0 || (!last && (pad2 || pad3))
+                    || (pad2 && !pad3)) {
+                throw new IllegalArgumentException("invalid payload");
+            }
+            int c2 = pad2 ? 0 : base64Value(raw2);
+            int c3 = pad3 ? 0 : base64Value(raw3);
+            if (c2 < 0 || c3 < 0) {
+                throw new IllegalArgumentException("invalid payload");
+            }
+            int bits = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+            decoded[output++] = (byte) (bits >>> 16);
+            if (!pad2) {
+                decoded[output++] = (byte) (bits >>> 8);
+            }
+            if (!pad3) {
+                decoded[output++] = (byte) bits;
+            }
+        }
+        return Arrays.copyOf(decoded, output);
+    }
+
+    private static String encodeBase64(byte[] payload) {
+        StringBuilder encoded = new StringBuilder((payload.length + 2) / 3 * 4);
+        for (int offset = 0; offset < payload.length; offset += 3) {
+            int remaining = payload.length - offset;
+            int bits = (payload[offset] & 0xff) << 16;
+            if (remaining > 1) {
+                bits |= (payload[offset + 1] & 0xff) << 8;
+            }
+            if (remaining > 2) {
+                bits |= payload[offset + 2] & 0xff;
+            }
+            encoded.append(BASE64_ALPHABET[(bits >>> 18) & 0x3f]);
+            encoded.append(BASE64_ALPHABET[(bits >>> 12) & 0x3f]);
+            encoded.append(remaining > 1 ? BASE64_ALPHABET[(bits >>> 6) & 0x3f] : '=');
+            encoded.append(remaining > 2 ? BASE64_ALPHABET[bits & 0x3f] : '=');
+        }
+        return encoded.toString();
+    }
+
+    private static char charAtOrPadding(String encoded, int index) {
+        return index < encoded.length() ? encoded.charAt(index) : '=';
+    }
+
+    private static int base64Value(char value) {
+        if (value >= 'A' && value <= 'Z') {
+            return value - 'A';
+        }
+        if (value >= 'a' && value <= 'z') {
+            return value - 'a' + 26;
+        }
+        if (value >= '0' && value <= '9') {
+            return value - '0' + 52;
+        }
+        if (value == '+') {
+            return 62;
+        }
+        if (value == '/') {
+            return 63;
+        }
+        return -1;
+    }
+
     private static void requireInnerSize(byte[] payload) {
         if (payload == null || payload.length > MAX_INNER_BYTES) {
-            throw new IllegalArgumentException("inner payload exceeds limit");
+            throw new IllegalArgumentException(
+                    "inner payload exceeds limit: "
+                            + (payload == null ? -1 : payload.length)
+                            + " > "
+                            + MAX_INNER_BYTES);
         }
     }
 

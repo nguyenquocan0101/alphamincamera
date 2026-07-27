@@ -5,11 +5,13 @@ const path = require('node:path');
 
 const projectRoot = path.resolve(__dirname, '..');
 
-test('rotate control transforms the stable render wrapper with portrait fit scaling', () => {
+test('rotation uses the live frame ratio and embed mode starts portrait camera upright', () => {
   const app = fs.readFileSync(path.join(projectRoot, 'app.js'), 'utf8');
   const css = fs.readFileSync(path.join(projectRoot, 'style.css'), 'utf8');
 
-  assert.match(app, /rotation === 90 \|\| rotation === 270 \? 0\.5625 : 1/);
+  assert.match(app, /let rotation = embedMode \? 270 : 0/);
+  assert.match(app, /const coverScale = Math\.max\(width \/ height, height \/ width\)/);
+  assert.match(app, /rotation === 90 \|\| rotation === 270 \? coverScale : 1/);
   assert.match(
     app,
     /video\.style\.transform = `rotate\(\$\{rotation\}deg\) scale\(\$\{fitScale\}\)`/,
@@ -24,5 +26,6 @@ test('viewer assets are cache-busted together after the rotation fix', () => {
   const version = html.match(/style\.css\?v=([a-z0-9-]+)/);
   assert.ok(version, 'stylesheet cache version is required');
   assert.match(html, new RegExp(`camera-viewer\\.js\\?v=${version[1]}`));
+  assert.match(html, new RegExp(`mbot-wifi-control\\.js\\?v=${version[1]}`));
   assert.match(html, new RegExp(`app\\.js\\?v=${version[1]}`));
 });

@@ -89,7 +89,7 @@ async def test_raw_browser_text_1024_bytes_is_bounded_envelope(relay_endpoint):
 
 
 @pytest.mark.asyncio
-async def test_browser_replacement_closes_old_session_and_drops_stale_reply(relay_endpoint):
+async def test_browser_replacement_detaches_old_session_without_reconnect_loop(relay_endpoint):
     async with connect(robot_url(relay_endpoint), additional_headers={
         "X-Alpha-Relay-Key": relay_endpoint.relay_key,
     }) as robot, connect(browser_url(relay_endpoint)) as old_browser:
@@ -101,8 +101,8 @@ async def test_browser_replacement_closes_old_session_and_drops_stale_reply(rela
             assert close == {"type": "browser_close", "sessionId": old_session, "reason": "replaced"}
             assert new_open["type"] == "browser_open"
             assert new_open["sessionId"] != old_session
-            with pytest.raises(ConnectionClosed):
-                await old_browser.recv()
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(old_browser.recv(), 0.15)
 
             stale = json.dumps({
                 "type": "browser_text",

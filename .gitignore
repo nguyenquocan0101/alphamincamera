@@ -20,6 +20,7 @@
 **/.env
 **/.alpha-camera-relay.json
 artifacts/
+tmp/
 *.log
 *.jks
 *.keystore

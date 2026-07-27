@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mô phỏng tay và chân Alpha Mini</title>
+  <link rel="stylesheet" href="arm-simulator.css?v=mini-mbot-31">
+</head>
+<body>
+  <main class="simulator-shell">
+    <header class="simulator-header">
+      <div>
+        <p class="eyebrow">ALPHA MINI · ARM LAB</p>
+        <h1>Mô phỏng tay và chân</h1>
+        <p class="subtitle">Xem trước pose ngay cả khi không có robot. Góc trái/phải được tính theo phía của robot.</p>
+      </div>
+      <a class="back-link" href="./">← Về bảng điều khiển</a>
+    </header>
+
+    <section class="simulator-layout" aria-label="Mô phỏng tay và chân Alpha Mini">
+      <div class="preview-card">
+        <div class="preview-toolbar">
+          <div>
+            <span class="status-dot" aria-hidden="true"></span>
+            <strong id="poseName">Toàn thân 120°</strong>
+          </div>
+          <span class="view-note">Kéo các vòng khớp để đổi góc · Robot nhìn chính diện</span>
+        </div>
+
+        <div class="robot-stage">
+          <div class="side-label side-label-right">Tay phải robot</div>
+          <div class="side-label side-label-left">Tay trái robot</div>
+
+          <div id="robotModel" class="robot-model" role="img" aria-label="Mô hình Alpha Mini với các khớp tay và chân có thể điều chỉnh">
+            <div class="robot-head">
+              <div class="head-cap"><span class="camera"></span></div>
+              <div class="face">
+                <span class="eye eye-left"></span>
+                <span class="eye eye-right"></span>
+                <span class="mouth"></span>
+              </div>
+            </div>
+
+            <div class="neck"></div>
+            <div class="torso">
+              <span class="chest-panel"></span>
+              <span class="chest-light"></span>
+            </div>
+
+            <div class="robot-arm robot-arm-right">
+              <div class="upper-arm">
+                <span class="joint shoulder-joint" data-drag-angle="rightShoulder" title="Kéo để đổi vai phải"></span>
+                <div class="forearm">
+                  <span class="joint elbow-joint" data-drag-angle="rightElbow" title="Kéo để đổi khuỷu phải"></span>
+                  <span class="hand"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="robot-arm robot-arm-left">
+              <div class="upper-arm">
+                <span class="joint shoulder-joint" data-drag-angle="leftShoulder" title="Kéo để đổi vai trái"></span>
+                <div class="forearm">
+                  <span class="joint elbow-joint" data-drag-angle="leftElbow" title="Kéo để đổi khuỷu trái"></span>
+                  <span class="hand"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="hips"></div>
+            <div class="robot-leg robot-leg-right">
+              <div class="upper-leg">
+                <span class="joint hip-joint" data-drag-angle="rightHip" title="Kéo để đổi đùi phải"></span>
+                <div class="lower-leg">
+                  <span class="joint knee-joint" data-drag-angle="rightKnee" title="Kéo để đổi gối phải"></span>
+                  <div class="foot-unit">
+                    <span class="joint ankle-joint" data-drag-angle="rightAnkle" title="Kéo để đổi bàn chân phải"></span>
+                    <span class="foot"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="robot-leg robot-leg-left">
+              <div class="upper-leg">
+                <span class="joint hip-joint" data-drag-angle="leftHip" title="Kéo để đổi đùi trái"></span>
+                <div class="lower-leg">
+                  <span class="joint knee-joint" data-drag-angle="leftKnee" title="Kéo để đổi gối trái"></span>
+                  <div class="foot-unit">
+                    <span class="joint ankle-joint" data-drag-angle="leftAnkle" title="Kéo để đổi bàn chân trái"></span>
+                    <span class="foot"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="angle-badge badge-right-shoulder">Vai phải <strong id="badgeRightShoulder">120°</strong></div>
+          <div class="angle-badge badge-right-elbow">Khuỷu phải <strong id="badgeRightElbow">120°</strong></div>
+          <div class="angle-badge badge-left-shoulder">Vai trái <strong id="badgeLeftShoulder">120°</strong></div>
+          <div class="angle-badge badge-left-elbow">Khuỷu trái <strong id="badgeLeftElbow">120°</strong></div>
+          <div class="angle-badge badge-right-knee">Gối phải <strong id="badgeRightKnee">120°</strong></div>
+          <div class="angle-badge badge-left-knee">Gối trái <strong id="badgeLeftKnee">120°</strong></div>
+        </div>
+      </div>
+
+      <aside class="control-card">
+        <div class="preset-grid" aria-label="Pose mẫu">
+          <button class="preset-button active" type="button" data-preset="neutral">
+            <span class="preset-number">01</span>
+            <strong>Tất cả 120°</strong>
+            <small>Vai 120 · Khuỷu 120</small>
+          </button>
+          <button class="preset-button" type="button" data-preset="elbows">
+            <span class="preset-number">02</span>
+            <strong>Khuỷu 160° / 80°</strong>
+            <small>Trái robot 160 · Phải robot 80</small>
+          </button>
+          <button class="preset-button preset-button-wide" type="button" data-preset="legs">
+            <span class="preset-number">03</span>
+            <strong>Chân 20° / 220°</strong>
+            <small>Đùi trái 20 · Đùi phải 220 · Gối trái 220</small>
+          </button>
+        </div>
+
+        <div class="control-section">
+          <div class="control-section-heading">
+            <h2>Tay phải robot</h2>
+            <span>Nằm bên trái màn hình</span>
+          </div>
+          <label class="angle-control">
+            <span>Vai phải <small>Servo 3</small></span>
+            <input type="range" min="0" max="240" value="120" data-angle="rightShoulder">
+            <input type="number" min="0" max="240" value="120" data-number="rightShoulder" aria-label="Góc vai phải">
+            <em>°</em>
+          </label>
+          <label class="angle-control">
+            <span>Khuỷu phải <small>Servo 4</small></span>
+            <input type="range" min="70" max="170" value="120" data-angle="rightElbow">
+            <input type="number" min="70" max="170" value="120" data-number="rightElbow" aria-label="Góc khuỷu phải">
+            <em>°</em>
+          </label>
+        </div>
+
+        <div class="control-section">
+          <div class="control-section-heading">
+            <h2>Tay trái robot</h2>
+            <span>Nằm bên phải màn hình</span>
+          </div>
+          <label class="angle-control">
+            <span>Vai trái <small>Servo 1</small></span>
+            <input type="range" min="0" max="240" value="120" data-angle="leftShoulder">
+            <input type="number" min="0" max="240" value="120" data-number="leftShoulder" aria-label="Góc vai trái">
+            <em>°</em>
+          </label>
+          <label class="angle-control">
+            <span>Khuỷu trái <small>Servo 2</small></span>
+            <input type="range" min="70" max="170" value="120" data-angle="leftElbow">
+            <input type="number" min="70" max="170" value="120" data-number="leftElbow" aria-label="Góc khuỷu trái">
+            <em>°</em>
+          </label>
+        </div>
+
+        <div class="control-section">
+          <div class="control-section-heading">
+            <h2>Chân phải robot</h2>
+            <span>Nằm bên trái màn hình</span>
+          </div>
+          <label class="angle-control">
+            <span>Đùi phải <small>Servo 8</small></span>
+            <input type="range" min="20" max="220" value="120" data-angle="rightHip">
+            <input type="number" min="20" max="220" value="120" data-number="rightHip" aria-label="Góc đùi phải">
+            <em>°</em>
+          </label>
+          <label class="angle-control">
+            <span>Gối phải <small>Servo 9</small></span>
+            <input type="range" min="20" max="220" value="120" data-angle="rightKnee">
+            <input type="number" min="20" max="220" value="120" data-number="rightKnee" aria-label="Góc gối phải">
+            <em>°</em>
+          </label>
+          <label class="angle-control">
+            <span>Bàn chân phải <small>Servo 10</small></span>
+            <input type="range" min="70" max="132" value="120" data-angle="rightAnkle">
+            <input type="number" min="70" max="132" value="120" data-number="rightAnkle" aria-label="Góc bàn chân phải">
+            <em>°</em>
+          </label>
+        </div>
+
+        <div class="control-section">
+          <div class="control-section-heading">
+            <h2>Chân trái robot</h2>
+            <span>Nằm bên phải màn hình</span>
+          </div>
+          <label class="angle-control">
+            <span>Đùi trái <small>Servo 5</small></span>
+            <input type="range" min="20" max="220" value="120" data-angle="leftHip">
+            <input type="number" min="20" max="220" value="120" data-number="leftHip" aria-label="Góc đùi trái">
+            <em>°</em>
+          </label>
+          <label class="angle-control">
+            <span>Gối trái <small>Servo 6</small></span>
+            <input type="range" min="20" max="220" value="120" data-angle="leftKnee">
+            <input type="number" min="20" max="220" value="120" data-number="leftKnee" aria-label="Góc gối trái">
+            <em>°</em>
+          </label>
+          <label class="angle-control">
+            <span>Bàn chân trái <small>Servo 7</small></span>
+            <input type="range" min="70" max="132" value="120" data-angle="leftAnkle">
+            <input type="number" min="70" max="132" value="120" data-number="leftAnkle" aria-label="Góc bàn chân trái">
+            <em>°</em>
+          </label>
+        </div>
+
+        <button id="resetPose" class="reset-button" type="button">Đưa tất cả góc về 120°</button>
+      </aside>
+    </section>
+  </main>
+  <script src="arm-simulator.js?v=mini-mbot-31"></script>
+</body>
+</html>

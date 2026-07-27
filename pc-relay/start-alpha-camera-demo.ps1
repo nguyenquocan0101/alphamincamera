@@ -204,9 +204,9 @@ try {
     )
     Invoke-Adb shell am force-stop com.ubt.mini.videolive
     $videoLiveStopped = $true
-    Wait-Until -FailureMessage 'VideoLive process did not stop' -Condition {
-        $pidText = (& $script:Adb -s $Serial shell pidof com.ubt.mini.videolive | Out-String).Trim()
-        return -not $pidText
+    $videoLivePidAfterStop = (& $script:Adb -s $Serial shell pidof com.ubt.mini.videolive | Out-String).Trim()
+    if ($videoLivePidAfterStop) {
+        Write-Output 'VideoLive process remained resident after force-stop; continuing because camera ownership is checked separately.'
     }
     Wait-Until -FailureMessage 'The robot camera still has an active owner' -Condition {
         $cameraDump = Invoke-Adb shell dumpsys media.camera | Out-String

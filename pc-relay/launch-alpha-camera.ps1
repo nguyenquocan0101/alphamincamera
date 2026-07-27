@@ -259,46 +259,67 @@ try {
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 300
 $timer.Add_Tick({
-    if (-not $workerProcess) {
-        return
-    }
-    $output = if (Test-Path -LiteralPath $stdoutPath) {
-        Get-Content -Raw -LiteralPath $stdoutPath -ErrorAction SilentlyContinue
-    } else {
-        ''
-    }
-    $errorOutput = if (Test-Path -LiteralPath $stderrPath) {
-        Get-Content -Raw -LiteralPath $stderrPath -ErrorAction SilentlyContinue
-    } else {
-        ''
-    }
-    if ($output -ne $lastOutput -or $errorOutput -ne $lastError) {
-        $script:lastOutput = $output
-        $script:lastError = $errorOutput
-        $logBox.Text = ($output + $errorOutput).Trim()
-        $logBox.SelectionStart = $logBox.TextLength
-        $logBox.ScrollToCaret()
-    }
-    if (-not $workerProcess.HasExited) {
-        return
-    }
+    try {
+        if (-not $workerProcess) {
+            return
+        }
+        $output = ''
+        if (Test-Path -LiteralPath $stdoutPath) {
+            $output = [string](
+                Get-Content `
+                    -Raw `
+                    -LiteralPath $stdoutPath `
+                    -ErrorAction SilentlyContinue
+            )
+        }
+        $errorOutput = ''
+        if (Test-Path -LiteralPath $stderrPath) {
+            $errorOutput = [string](
+                Get-Content `
+                    -Raw `
+                    -LiteralPath $stderrPath `
+                    -ErrorAction SilentlyContinue
+            )
+        }
+        if ($output -ne $lastOutput -or $errorOutput -ne $lastError) {
+            $script:lastOutput = $output
+            $script:lastError = $errorOutput
+            $logBox.Text = "$output$errorOutput".Trim()
+            $logBox.SelectionStart = $logBox.TextLength
+            $logBox.ScrollToCaret()
+        }
+        if (-not $workerProcess.HasExited) {
+            return
+        }
 
-    $timer.Stop()
-    $startButton.Enabled = $true
-    if ($workerProcess.ExitCode -eq 0) {
-        $statusLabel.Text = 'Camera is ready'
-        Start-Process $CameraPanelUrl
-    } else {
-        $statusLabel.Text = 'Camera startup failed'
-        [System.Windows.Forms.MessageBox]::Show(
-            $form,
-            'Camera startup failed. Check the launcher log for details.',
-            'Alpha Mini Camera',
-            [System.Windows.Forms.MessageBoxButtons]::OK,
-            [System.Windows.Forms.MessageBoxIcon]::Error
-        ) | Out-Null
+        $timer.Stop()
+        $startButton.Enabled = $true
+        if ($workerProcess.ExitCode -eq 0) {
+            $statusLabel.Text = 'Camera is ready'
+            Start-Process $CameraPanelUrl
+        } else {
+            $statusLabel.Text = 'Camera startup failed'
+            [System.Windows.Forms.MessageBox]::Show(
+                $form,
+                'Camera startup failed. Check the launcher log for details.',
+                'Alpha Mini Camera',
+                [System.Windows.Forms.MessageBoxButtons]::OK,
+                [System.Windows.Forms.MessageBoxIcon]::Error
+            ) | Out-Null
+        }
+        $script:workerProcess = $null
+    } catch {
+        $timer.Stop()
+        if ($workerProcess -and -not $workerProcess.HasExited) {
+            Stop-Process `
+                -Id $workerProcess.Id `
+                -Force `
+                -ErrorAction SilentlyContinue
+        }
+        $startButton.Enabled = $true
+        $statusLabel.Text = "Launcher error: $($_.Exception.Message)"
+        $script:workerProcess = $null
     }
-    $script:workerProcess = $null
 })
 
 $startButton.Add_Click({

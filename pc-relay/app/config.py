@@ -18,6 +18,8 @@ class RelayConfig:
     trtc_sdk_app_id: int | None = None
     trtc_private_key: str | None = None
     trtc_expire_seconds: int = 3600
+    mbot_wifi_host: str = "10.63.223.100"
+    mbot_wifi_port: int = 8766
 
 
 def load_config() -> RelayConfig:
@@ -28,8 +30,12 @@ def load_config() -> RelayConfig:
     private_key = os.getenv("ALPHA_TRTC_PRIVATE_KEY", "").strip() or None
     sdk_app_id = int(sdk_app_id_raw) if sdk_app_id_raw else None
     expire_seconds = int(os.getenv("ALPHA_TRTC_EXPIRE_SECONDS", "3600"))
+    mbot_wifi_host = os.getenv("MBOT_WIFI_HOST", "10.63.223.100").strip()
+    mbot_wifi_port = int(os.getenv("MBOT_WIFI_PORT", "8766"))
     if not serial:
         raise RuntimeError("ALPHA_RELAY_EXPECTED_SERIAL is required")
+    if not mbot_wifi_host:
+        raise RuntimeError("MBOT_WIFI_HOST is required")
     return RelayConfig(
         expected_serial=serial,
         relay_key=key,
@@ -37,4 +43,6 @@ def load_config() -> RelayConfig:
         trtc_sdk_app_id=sdk_app_id,
         trtc_private_key=private_key,
         trtc_expire_seconds=expire_seconds,
+        mbot_wifi_host=mbot_wifi_host,
+        mbot_wifi_port=mbot_wifi_port,
     )

@@ -3,17 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Alpha Mini Camera</title>
+  <title>Alpha Mini · mini-mbot</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=phase04-lifecycle2">
+  <link rel="stylesheet" href="style.css?v=mini-mbot-28">
 </head>
 <body>
-  <main id="cameraApp" class="camera-shell" data-robot-serial="__ALPHA_ROBOT_SERIAL__">
+  <main id="cameraApp" class="camera-shell"
+    data-robot-serial="__ALPHA_ROBOT_SERIAL__"
+    data-relay-bearer="__ALPHA_RELAY_BEARER__">
     <header class="topbar">
       <div>
-        <p class="eyebrow">ALPHA MINI · LIVE CAMERA</p>
+        <p class="eyebrow">ALPHA MINI · MINI-MBOT PANEL</p>
         <h1>Góc nhìn của robot</h1>
       </div>
       <div id="cameraState" class="state-badge" data-state="idle">
@@ -22,36 +24,380 @@
       </div>
     </header>
 
-    <section class="viewer-card" aria-labelledby="viewerTitle">
-      <div class="video-stage" aria-label="Video trực tiếp từ Alpha Mini">
-        <div id="alphaCameraVideo" class="video-render"></div>
-        <div id="cameraPlaceholder" class="video-placeholder">
-          <div class="scanner" aria-hidden="true"></div>
-          <p id="cameraMessage">Đang yêu cầu robot mở camera…</p>
+    <div class="drive-layout">
+      <section class="viewer-card" aria-labelledby="viewerTitle">
+        <div class="video-stage" aria-label="Video trực tiếp từ Alpha Mini">
+          <div id="alphaCameraVideo" class="video-render"></div>
+          <div id="cameraPlaceholder" class="video-placeholder">
+            <div class="scanner" aria-hidden="true"></div>
+            <p id="cameraMessage">Đang yêu cầu robot mở camera…</p>
+          </div>
         </div>
+
+        <div class="viewer-footer">
+          <div class="session-copy">
+            <h2 id="viewerTitle">Camera trực tiếp</h2>
+            <p id="sessionMeta">Robot __ALPHA_ROBOT_SERIAL__ · chờ publisher</p>
+          </div>
+          <div class="actions">
+            <button id="btnCameraStart" class="button button-primary" type="button">Thử lại</button>
+            <button id="btnCameraRotate" class="button button-secondary" type="button">Xoay 90°</button>
+            <button id="btnCameraStop" class="button button-secondary" type="button" disabled>Dừng camera</button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side-stack" aria-label="Bảng điều khiển mini-mbot">
+        <section class="control-card" aria-labelledby="driveTitle">
+          <div class="control-heading">
+            <div>
+              <h2 id="driveTitle">Điều khiển mini-mbot</h2>
+              <p>Wi-Fi qua relay trên PC</p>
+            </div>
+            <span id="mbotStatusDot" class="connection-dot" data-state="idle" aria-hidden="true"></span>
+          </div>
+
+          <button id="btnMbotConnect" class="button button-primary connect-button" type="button">
+            Kết nối mini-mbot
+          </button>
+
+          <div class="drive-pad" aria-label="Điều khiển hướng di chuyển">
+            <button class="drive-button drive-up" type="button" data-direction="forward" aria-label="Đi tới">
+              <span aria-hidden="true">↑</span><kbd>W</kbd>
+            </button>
+            <button class="drive-button drive-left" type="button" data-direction="left" aria-label="Rẽ trái">
+              <span aria-hidden="true">←</span><kbd>A</kbd>
+            </button>
+            <button id="btnMbotStop" class="drive-button drive-stop" type="button" aria-label="Dừng khẩn cấp">
+              <span aria-hidden="true">■</span>
+            </button>
+            <button class="drive-button drive-right" type="button" data-direction="right" aria-label="Rẽ phải">
+              <span aria-hidden="true">→</span><kbd>D</kbd>
+            </button>
+            <button class="drive-button drive-down" type="button" data-direction="backward" aria-label="Đi lùi">
+              <span aria-hidden="true">↓</span><kbd>S</kbd>
+            </button>
+          </div>
+
+          <div class="speed-control">
+            <div class="speed-copy">
+              <label for="mbotSpeed">Tốc độ</label>
+              <output id="mbotSpeedValue" for="mbotSpeed">50%</output>
+            </div>
+            <input id="mbotSpeed" type="range" min="20" max="100" step="5" value="50">
+          </div>
+
+          <p id="mbotStatus" class="control-status" role="status">
+            Đang kết nối mini-mbot tại 10.63.223.100…
+          </p>
+          <p class="control-hint">Giữ W/A/S/D hoặc giữ nút để chạy · thả để dừng</p>
+        </section>
+
+        <section class="log-card" aria-labelledby="logTitle">
+          <div class="control-heading">
+            <div>
+              <h2 id="logTitle">Log trực tiếp</h2>
+              <p>Camera · relay · action · arm pose</p>
+            </div>
+          </div>
+          <div id="liveLog" class="live-log" role="log" aria-live="polite"></div>
+        </section>
+      </aside>
+    </div>
+
+    <section class="arm-card pose-card" aria-labelledby="armPoseTitle">
+      <div class="control-heading">
+        <div>
+          <h2 id="armPoseTitle">Pose Editor</h2>
+          <p>Khớp Alpha Mini · trái–phải đúng vị trí, xếp theo cơ thể từ trên xuống dưới</p>
+        </div>
+        <a class="button button-secondary" href="arm-simulator.html">Mô phỏng robot</a>
+        <span id="armPoseDot" class="connection-dot" data-state="idle" aria-hidden="true"></span>
       </div>
 
-      <div class="viewer-footer">
-        <div class="session-copy">
-          <h2 id="viewerTitle">Camera trực tiếp</h2>
-          <p id="sessionMeta">Robot __ALPHA_ROBOT_SERIAL__ · chờ publisher</p>
+      <div class="pose-grid">
+        <div class="pose-editor-column">
+          <div class="arm-toolbar pose-toolbar-main">
+            <button id="btnArmRefresh" class="button button-secondary" type="button">Đọc góc</button>
+            <button id="btnArmApply" class="button button-primary" type="button">Áp dụng</button>
+            <button id="btnArmResetAll" class="button button-secondary" type="button">Reset toàn thân 120°</button>
+            <button id="btnArmResetUpper" class="button button-secondary" type="button">Reset tay</button>
+            <button id="btnArmResetLower" class="button button-secondary" type="button">Reset chân 5–10</button>
+          </div>
+
+          <div class="pose-groups">
+            <section class="pose-group" aria-labelledby="upperBodyTitle">
+              <div class="pose-group-header">
+                <h3 id="upperBodyTitle">Tay</h3>
+                <p>Mỗi bên xếp từ vai xuống khuỷu</p>
+              </div>
+              <div id="armJointGrid" class="arm-joint-grid bilateral-joint-grid">
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <strong>Vai trái</strong>
+                    <output id="armValue1" for="armMotor1">--°</output>
+                  </span>
+                  <input id="armMotor1" type="range" min="0" max="240" step="1" value="149" data-motor-id="1">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <strong>Khuỷu trái</strong>
+                    <output id="armValue2" for="armMotor2">--°</output>
+                  </span>
+                  <input id="armMotor2" type="range" min="70" max="170" step="1" value="120" data-motor-id="2">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <strong>Vai phải</strong>
+                    <output id="armValue3" for="armMotor3">--°</output>
+                  </span>
+                  <input id="armMotor3" type="range" min="0" max="240" step="1" value="90" data-motor-id="3">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <strong>Khuỷu phải</strong>
+                    <output id="armValue4" for="armMotor4">--°</output>
+                  </span>
+                  <input id="armMotor4" type="range" min="70" max="170" step="1" value="120" data-motor-id="4">
+                </label>
+              </div>
+            </section>
+
+            <section class="pose-group" aria-labelledby="lowerBodyTitle">
+              <div class="pose-group-header">
+                <h3 id="lowerBodyTitle">Chân</h3>
+                <p>Mỗi bên xếp từ đùi xuống gối rồi bàn chân</p>
+              </div>
+              <div class="arm-joint-grid bilateral-joint-grid leg-joint-grid">
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="5">Đùi trái</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="5">Đổi tên</button>
+                    </span>
+                    <output id="armValue5" for="armMotor5">--°</output>
+                  </span>
+                  <input id="armMotor5" type="range" min="20" max="220" step="1" value="120" data-motor-id="5">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="6">Gối trái</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="6">Đổi tên</button>
+                    </span>
+                    <output id="armValue6" for="armMotor6">--°</output>
+                  </span>
+                  <input id="armMotor6" type="range" min="20" max="220" step="1" value="120" data-motor-id="6">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="7">Bàn chân trái</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="7">Đổi tên</button>
+                    </span>
+                    <output id="armValue7" for="armMotor7">--°</output>
+                  </span>
+                  <input id="armMotor7" type="range" min="70" max="132" step="1" value="120" data-motor-id="7">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="8">Đùi phải</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="8">Đổi tên</button>
+                    </span>
+                    <output id="armValue8" for="armMotor8">--°</output>
+                  </span>
+                  <input id="armMotor8" type="range" min="20" max="220" step="1" value="121" data-motor-id="8">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="9">Gối phải</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="9">Đổi tên</button>
+                    </span>
+                    <output id="armValue9" for="armMotor9">--°</output>
+                  </span>
+                  <input id="armMotor9" type="range" min="20" max="220" step="1" value="120" data-motor-id="9">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="10">Bàn chân phải</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="10">Đổi tên</button>
+                    </span>
+                    <output id="armValue10" for="armMotor10">--°</output>
+                  </span>
+                  <input id="armMotor10" type="range" min="70" max="132" step="1" value="120" data-motor-id="10">
+                </label>
+              </div>
+            </section>
+
+            <section class="pose-group" aria-labelledby="headProbeTitle">
+              <div class="pose-group-header">
+                <h3 id="headProbeTitle">Đầu</h3>
+                <p>Ba trục đầu nằm trên cùng của trục giữa cơ thể</p>
+              </div>
+              <div class="arm-joint-grid center-axis-grid">
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="11">Nghiêng đầu</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="11">Đổi tên</button>
+                    </span>
+                    <output id="armValue11" for="armMotor11">--°</output>
+                  </span>
+                  <input id="armMotor11" type="range" min="110" max="130" step="1" value="119" data-motor-id="11">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="12">Đầu dọc</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="12">Đổi tên</button>
+                    </span>
+                    <output id="armValue12" for="armMotor12">--°</output>
+                  </span>
+                  <input id="armMotor12" type="range" min="110" max="130" step="1" value="117" data-motor-id="12">
+                </label>
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="13">Đầu ngang</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="13">Đổi tên</button>
+                    </span>
+                    <output id="armValue13" for="armMotor13">--°</output>
+                  </span>
+                  <input id="armMotor13" type="range" min="70" max="170" step="1" value="134" data-motor-id="13">
+                </label>
+              </div>
+            </section>
+
+            <section class="pose-group" aria-labelledby="hipProbeTitle">
+              <div class="pose-group-header">
+                <h3 id="hipProbeTitle">Hông</h3>
+                <p>Khớp trục giữa nằm dưới thân</p>
+              </div>
+              <div class="arm-joint-grid center-axis-grid">
+                <label class="arm-joint">
+                  <span class="arm-joint-copy">
+                    <span class="joint-title-row">
+                      <strong data-joint-label="14">Hông</strong>
+                      <button class="joint-rename-button" type="button" data-rename-joint="14">Đổi tên</button>
+                    </span>
+                    <output id="armValue14" for="armMotor14">--°</output>
+                  </span>
+                  <input id="armMotor14" type="range" min="70" max="170" step="1" value="120" data-motor-id="14">
+                </label>
+              </div>
+            </section>
+          </div>
+
+          <p id="armStatus" class="control-status" role="status">Đang chờ relay điều khiển sẵn sàng để đọc pose.</p>
+          <p id="armSavedPose" class="control-hint">Chưa lưu pose nào trên máy này.</p>
         </div>
-        <div class="actions">
-          <button id="btnCameraStart" class="button button-primary" type="button">Thử lại</button>
-          <button id="btnCameraRotate" class="button button-secondary" type="button">Xoay 90°</button>
-          <button id="btnCameraStop" class="button button-secondary" type="button" disabled>Dừng camera</button>
+
+        <div class="pose-library-column">
+          <div class="saved-pose-panel">
+            <div class="saved-pose-header">
+              <strong>Pose đã lưu cục bộ</strong>
+              <span id="armPoseCount" class="saved-pose-count">0</span>
+            </div>
+            <div class="saved-pose-name-row">
+              <input id="armPoseName" class="search-input saved-pose-name-input" type="text" maxlength="48" placeholder="Tên pose mới, ví dụ: Chào tay phải" />
+            </div>
+            <p id="armPoseEditState" class="saved-pose-helper">Đang tạo pose local mới từ trạng thái hiện tại.</p>
+            <div class="arm-toolbar pose-toolbar-save">
+              <button id="btnArmCapture" class="button button-secondary" type="button">Lưu pose hiện tại</button>
+              <button id="btnArmPoseCancelEdit" class="button button-secondary" type="button">Hủy sửa pose</button>
+            </div>
+            <div class="saved-sequence-panel">
+              <div class="saved-pose-header">
+                <strong>Action riêng từ pose</strong>
+                <span id="armSequenceCount" class="saved-pose-count">0</span>
+              </div>
+              <p class="saved-pose-helper">
+                Tick các pose bên dưới theo thứ tự từ trên xuống dưới. Dùng ↑ ↓ để đổi thứ tự nếu cần.
+              </p>
+              <div class="saved-pose-name-row">
+                <input id="armSequenceName" class="search-input saved-pose-name-input" type="text" maxlength="48" placeholder="Tên action riêng, ví dụ: Khum 3 bước" />
+              </div>
+              <p id="armSequenceEditState" class="saved-pose-helper">Đang tạo action riêng mới từ các pose đã tick.</p>
+              <label class="sequence-option">
+                <input id="armSequenceDiffOnly" type="checkbox" checked />
+                <span>Chỉ gửi khớp đổi góc so với bước trước</span>
+              </label>
+              <label class="sequence-delay-option">
+                <span>Delay mỗi step</span>
+                <input id="armSequenceStepDelay" type="number" min="1200" max="5000" step="100" value="2200" />
+                <span>ms</span>
+              </label>
+              <p class="saved-pose-helper">Robot này có thể cắt pose nếu chỉnh thấp hơn khoảng 2.000 ms.</p>
+              <div class="arm-toolbar pose-toolbar-save sequence-toolbar">
+                <button id="btnArmSequenceRunSelected" class="button button-primary" type="button">Chạy pose đã tick</button>
+                <button id="btnArmSequenceSave" class="button button-secondary" type="button">Lưu action riêng</button>
+                <button id="btnArmSequenceCancelEdit" class="button button-secondary" type="button">Hủy sửa</button>
+              </div>
+              <div id="armSequenceList" class="saved-sequence-list" aria-live="polite"></div>
+            </div>
+            <div id="armPoseList" class="saved-pose-list" aria-live="polite"></div>
+          </div>
         </div>
       </div>
     </section>
 
+    <section class="action-card" aria-labelledby="actionTitle">
+      <div class="action-header">
+        <div>
+          <p class="eyebrow">ALPHA MINI · ACTION DEMO</p>
+          <h2 id="actionTitle">Panel action của robot</h2>
+          <p class="action-subcopy">
+            Bấm trực tiếp để cho Alpha Mini chào hỏi, quay trái/phải hoặc biểu diễn nhanh.
+          </p>
+        </div>
+        <div id="actionRelayState" class="state-badge" data-state="idle">
+          <span class="state-dot" aria-hidden="true"></span>
+          <span id="actionRelayStateLabel">Đang khởi tạo relay</span>
+        </div>
+      </div>
+
+      <div class="action-meta">
+        <span class="meta-pill"><strong id="actionCount">0</strong>&nbsp;action live</span>
+        <span class="meta-pill meta-pill-danger"><strong id="unsafeCount">0</strong>&nbsp;unsafe</span>
+        <span class="meta-pill">Custom action mở trực tiếp</span>
+      </div>
+
+      <div id="curatedActionGroups" class="action-groups"></div>
+
+      <div class="action-toolbar">
+        <div class="search-shell">
+          <label for="advancedSearch" class="sr-only">Tìm action</label>
+          <input id="advancedSearch" class="search-input" type="search" placeholder="Tìm theo action ID..." />
+        </div>
+        <button id="btnActionStop" class="button button-secondary" type="button">Stop action</button>
+        <button id="btnActionAdvanced" class="button button-secondary" type="button" aria-expanded="false">Mở full catalog</button>
+      </div>
+
+      <div id="advancedActionPanel" class="advanced-panel" hidden>
+        <p class="advanced-note">
+          Unsafe action chỉ nằm ở đây và sẽ hỏi xác nhận trước khi gửi. Custom action có thể bấm chạy trực tiếp.
+        </p>
+        <div id="advancedActionGroups" class="advanced-groups"></div>
+      </div>
+
+      <p id="actionLastEvent" class="action-last-event">Chưa gửi action nào trong phiên này.</p>
+    </section>
+
     <p class="footnote">
-      Video đi trực tiếp qua Tencent TRTC. Trang này không kết nối Bluetooth,
-      không nhận phím WASD và không gửi lệnh di chuyển hoặc LED tới mBot.
+      Camera đi qua Tencent TRTC. Lệnh lái đi từ trình duyệt qua relay PC tới mini-mbot bằng Wi‑Fi;
+      panel action bên dưới gửi lệnh trực tiếp sang Alpha Mini qua relay robot.
     </p>
   </main>
 
   <script src="https://unpkg.com/trtc-sdk-v5@5.18.3/trtc.js"></script>
-  <script src="camera-viewer.js?v=phase04-lifecycle2"></script>
-  <script src="app.js?v=phase04-lifecycle2"></script>
+  <script src="camera-viewer.js?v=mini-mbot-28"></script>
+  <script src="mbot-wifi-control.js?v=mini-mbot-28"></script>
+  <script src="action-catalog.js?v=mini-mbot-28"></script>
+  <script src="action-relay.js?v=mini-mbot-28"></script>
+  <script src="locked-forward-control.js?v=mini-mbot-28"></script>
+  <script src="app.js?v=mini-mbot-28"></script>
 </body>
 </html>

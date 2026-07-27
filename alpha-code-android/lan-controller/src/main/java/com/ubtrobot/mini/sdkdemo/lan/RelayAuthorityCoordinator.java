@@ -2,6 +2,7 @@ package com.ubtrobot.mini.sdkdemo.lan;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonArray;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +29,33 @@ public final class RelayAuthorityCoordinator {
 
         void submitMove(String leaseId, long sequence, double x, double y);
 
+        LockedForwardController.SubmitOutcome startLockedForward(
+                String holdId,
+                long generation,
+                long sequence,
+                String poseId,
+                LockedArmActionCompiler.ArmPose pose);
+
+        LockedForwardController.SubmitOutcome heartbeatLockedForward(
+                String holdId,
+                long generation,
+                long sequence);
+
+        LockedForwardController.SubmitOutcome releaseLockedForward(
+                String holdId,
+                long generation,
+                long sequence);
+
+        void lockedForwardAuthorityLost(long generation);
+
+        boolean supportsAction(RobotCatalogEntry.Source source, String actionId);
+
+        void playAction(RobotCatalogEntry.Source source, String actionId);
+
+        JsonObject readArmPose();
+
+        JsonObject moveArmPose(List<UbtRobotMotorPort.MotorMoveCommand> commands, String label);
+
         void revoke(String reason);
     }
 
@@ -45,7 +73,7 @@ public final class RelayAuthorityCoordinator {
 
     private static final long AUTH_DEADLINE_MS = 2_000L;
     private static final long STALE_MS = 500L;
-    private static final long STOP_DEADLINE_MS = 300L;
+    private static final long STOP_DEADLINE_MS = 1_000L;
 
     private final Object lock = new Object();
     private final BearerAuthenticator authenticator;
@@ -63,6 +91,11 @@ public final class RelayAuthorityCoordinator {
     private String leaseId;
     private long sequenceHighWater = -1L;
     private long lastFreshAt = -1L;
+    private long authorityGeneration;
+    private boolean lockedForwardActive;
+    private boolean lockedForwardReleasePending;
+    private String lockedForwardHoldId;
+    private long lockedForwardSequence = -1L;
     private long barrierToken = Long.MIN_VALUE;
     private long barrierOperation;
     private boolean barrierAcknowledged;
@@ -139,6 +172,16 @@ public final class RelayAuthorityCoordinator {
         String type = primitive(message, "type");
         if ("auth".equals(type)) {
             handleAuth(callbackGeneration, callbackSession, message);
+        } else if ("action_start".equals(type)) {
+            handleActionStart(callbackGeneration, callbackSession, message);
+        } else if ("arm_snapshot_request".equals(type)) {
+            handleArmSnapshotRequest(callbackGeneration, callbackSession);
+        } else if ("arm_move".equals(type)) {
+            handleArmMove(callbackGeneration, callbackSession, message);
+        } else if ("locked_forward_start".equals(type)
+                || "locked_forward_heartbeat".equals(type)
+                || "locked_forward_release".equals(type)) {
+            handleLockedForward(callbackGeneration, callbackSession, text);
         } else if ("move".equals(type)) {
             handleMove(callbackGeneration, callbackSession, message);
         } else if ("stop".equals(type)) {
@@ -163,6 +206,48 @@ public final class RelayAuthorityCoordinator {
         revokeIfCurrent(callbackGeneration, callbackSession, "browser_close");
     }
 
+    public void publishLockedForwardStatus(LockedForwardController.Status status) {
+        if (status == null || status.holdId() == null || status.state() == null) {
+            return;
+        }
+        final OutputMessage messageOut;
+        synchronized (lock) {
+            traceLockedForward(
+                    "status",
+                    status.holdId(),
+                    status.generation(),
+                    -1L,
+                    status.state());
+            if (!authorityHeld
+                    || sessionId == null
+                    || !lockedForwardActive
+                    || status.generation() != authorityGeneration
+                    || !status.holdId().equals(lockedForwardHoldId)) {
+                return;
+            }
+            JsonObject body = new JsonObject();
+            body.addProperty("type", "locked_forward_state");
+            body.addProperty("state", status.state());
+            body.addProperty("holdId", status.holdId());
+            body.addProperty("generation", status.generation());
+            addIfPresent(body, "poseId", status.poseId());
+            addIfPresent(body, "actionId", status.actionId());
+            addIfPresent(body, "stage", status.stage());
+            addIfPresent(body, "cacheState", status.cacheState());
+            addIfPresent(body, "code", status.code());
+            messageOut = new OutputMessage(generation, sessionId, body.toString());
+            if ("failed".equals(status.state())
+                    || "terminal".equals(status.state())) {
+                lockedForwardActive = false;
+                lockedForwardReleasePending = false;
+                lockedForwardHoldId = null;
+                lockedForwardSequence = -1L;
+                lastFreshAt = -1L;
+            }
+        }
+        output.send(messageOut.generation, messageOut.sessionId, messageOut.text);
+    }
+
     public void revoke(String reason) {
         revokeInternal(reason, null);
     }
@@ -182,7 +267,15 @@ public final class RelayAuthorityCoordinator {
     private void revokeInternal(String reason, StopWaiter completion) {
         final boolean shouldRevoke;
         final long operation;
+        final long lostLockedGeneration;
+        final boolean shouldNotifyLockedLoss;
         synchronized (lock) {
+            traceLockedForward(
+                    "revoke",
+                    lockedForwardHoldId,
+                    authorityGeneration,
+                    sequenceHighWater,
+                    reason);
             shouldRevoke = authorityHeld || authenticated || sessionId != null;
             if (!shouldRevoke && !stopPending) {
                 if (completion != null) {
@@ -191,6 +284,13 @@ public final class RelayAuthorityCoordinator {
                 }
                 return;
             }
+            shouldNotifyLockedLoss = lockedForwardActive;
+            lostLockedGeneration = authorityGeneration;
+            lockedForwardActive = false;
+            lockedForwardReleasePending = false;
+            lockedForwardHoldId = null;
+            lockedForwardSequence = -1L;
+            authorityGeneration++;
             authorityHeld = false;
             authenticated = false;
             leaseId = null;
@@ -213,6 +313,9 @@ public final class RelayAuthorityCoordinator {
                 stopWaiters.add(completion);
             }
             operation = ++barrierOperation;
+        }
+        if (shouldNotifyLockedLoss) {
+            authority.lockedForwardAuthorityLost(lostLockedGeneration);
         }
         if (shouldRevoke) {
             authority.revoke(reason);
@@ -272,6 +375,7 @@ public final class RelayAuthorityCoordinator {
                 authenticated = true;
                 everAuthenticated = true;
                 authorityHeld = true;
+                authorityGeneration++;
                 sequenceHighWater = -1L;
                 lastFreshAt = -1L;
                 stopPending = false;
@@ -397,6 +501,7 @@ public final class RelayAuthorityCoordinator {
             } else {
                 leaseId = newLease;
                 authorityHeld = true;
+                authorityGeneration++;
                 sequenceHighWater = -1L;
                 ready = readyMessageLocked();
             }
@@ -415,6 +520,7 @@ public final class RelayAuthorityCoordinator {
         double y = decimal(message, "y");
         synchronized (lock) {
             if (!isCurrentLocked(callbackGeneration, callbackSession) || !authorityHeld
+                    || lockedForwardActive
                     || leaseId == null || !leaseId.equals(suppliedLease)
                     || sequence < 0L || sequence <= sequenceHighWater) {
                 return;
@@ -434,6 +540,242 @@ public final class RelayAuthorityCoordinator {
                 lastFreshAt = clock.nowMillis();
             }
         }
+    }
+
+    private void handleLockedForward(
+            long callbackGeneration,
+            String callbackSession,
+            String text) {
+        final RelayProtocol.ActuationFrame frame;
+        try {
+            frame = RelayProtocol.parseActuationFrame(text, null);
+        } catch (IllegalArgumentException error) {
+            sendError(callbackGeneration, callbackSession, "invalid_locked_forward");
+            return;
+        }
+        final boolean start =
+                frame.type() == RelayProtocol.ActuationType.LOCKED_FORWARD_START;
+        final boolean heartbeat =
+                frame.type() == RelayProtocol.ActuationType.LOCKED_FORWARD_HEARTBEAT;
+        synchronized (lock) {
+            if (!heartbeat) {
+                traceLockedForward(
+                        "ingress",
+                        frame.holdId(),
+                        frame.generation(),
+                        frame.sequence(),
+                        frame.type().name());
+            }
+            if (!isCurrentLocked(callbackGeneration, callbackSession)
+                    || !authorityHeld
+                    || movementUnavailable
+                    || frame.generation() != authorityGeneration
+                    || frame.sequence() <= sequenceHighWater) {
+                return;
+            }
+            if (start) {
+                if (lockedForwardActive) {
+                    return;
+                } else {
+                    lockedForwardActive = true;
+                    lockedForwardReleasePending = false;
+                    lockedForwardHoldId = frame.holdId();
+                }
+            } else if (!lockedForwardActive
+                    || lockedForwardReleasePending
+                    || !frame.holdId().equals(lockedForwardHoldId)
+                    || frame.sequence() <= lockedForwardSequence) {
+                return;
+            }
+            sequenceHighWater = frame.sequence();
+            lockedForwardSequence = frame.sequence();
+            if (!start && !heartbeat) {
+                lockedForwardReleasePending = true;
+            }
+        }
+
+        final LockedForwardController.SubmitOutcome outcome;
+        try {
+            if (start) {
+                outcome = authority.startLockedForward(
+                        frame.holdId(),
+                        frame.generation(),
+                        frame.sequence(),
+                        frame.poseId(),
+                        frame.armPose());
+            } else if (heartbeat) {
+                outcome = authority.heartbeatLockedForward(
+                        frame.holdId(),
+                        frame.generation(),
+                        frame.sequence());
+            } else {
+                outcome = authority.releaseLockedForward(
+                        frame.holdId(),
+                        frame.generation(),
+                        frame.sequence());
+            }
+        } catch (RuntimeException error) {
+            traceLockedForward(
+                    "exception",
+                    frame.holdId(),
+                    frame.generation(),
+                    frame.sequence(),
+                    error.getClass().getSimpleName());
+            revokeIfCurrent(
+                    callbackGeneration,
+                    callbackSession,
+                    "locked_forward_failure");
+            return;
+        }
+        if (!heartbeat) {
+            traceLockedForward(
+                    "outcome",
+                    frame.holdId(),
+                    frame.generation(),
+                    frame.sequence(),
+                    outcome.name());
+        }
+        if (outcome != LockedForwardController.SubmitOutcome.ACCEPTED
+                && start) {
+            synchronized (lock) {
+                if (isCurrentLocked(callbackGeneration, callbackSession)
+                        && frame.generation() == authorityGeneration
+                        && frame.holdId().equals(lockedForwardHoldId)) {
+                    lockedForwardActive = false;
+                    lockedForwardReleasePending = false;
+                    lockedForwardHoldId = null;
+                }
+            }
+            return;
+        }
+        synchronized (lock) {
+            if (isCurrentLocked(callbackGeneration, callbackSession)
+                    && authorityHeld
+                    && lockedForwardActive
+                    && frame.holdId().equals(lockedForwardHoldId)
+                    && frame.generation() == authorityGeneration
+                    && frame.sequence() == sequenceHighWater
+                    && (start || heartbeat)) {
+                lastFreshAt = clock.nowMillis();
+            }
+        }
+    }
+
+    private void handleActionStart(long callbackGeneration, String callbackSession, JsonObject message) {
+        final RobotCatalogEntry.Source source = actionSource(message);
+        final String actionId = primitive(message, "actionId");
+        if (source == null || actionId == null || actionId.trim().isEmpty()) {
+            sendError(callbackGeneration, callbackSession, "invalid_action");
+            return;
+        }
+        if (!authority.supportsAction(source, actionId)) {
+            sendError(callbackGeneration, callbackSession, "unknown_action");
+            return;
+        }
+        try {
+            synchronized (lock) {
+                if (!isCurrentLocked(callbackGeneration, callbackSession)
+                        || movementUnavailable
+                        || lockedForwardActive
+                        || (stopPending && !barrierAcknowledged)) {
+                    return;
+                }
+                authority.playAction(source, actionId);
+            }
+        } catch (RuntimeException error) {
+            sendError(callbackGeneration, callbackSession, "action_failed");
+            return;
+        }
+        OutputMessage messageOut;
+        synchronized (lock) {
+            if (!isCurrentLocked(callbackGeneration, callbackSession)) {
+                return;
+            }
+            JsonObject ok = new JsonObject();
+            ok.addProperty("type", "action_started");
+            ok.addProperty("source", source.name());
+            ok.addProperty("actionId", actionId);
+            messageOut = new OutputMessage(callbackGeneration, callbackSession, ok.toString());
+        }
+        output.send(messageOut.generation, messageOut.sessionId, messageOut.text);
+    }
+
+    private void traceLockedForward(
+            String event,
+            String holdId,
+            long frameGeneration,
+            long frameSequence,
+            String detail) {
+        System.out.println(
+                "LockedForwardTrace"
+                        + " event=" + event
+                        + " detail=" + detail
+                        + " holdId=" + holdId
+                        + " frameGeneration=" + frameGeneration
+                        + " frameSequence=" + frameSequence
+                        + " authorityGeneration=" + authorityGeneration
+                        + " sequenceHighWater=" + sequenceHighWater
+                        + " lockedSequence=" + lockedForwardSequence
+                        + " authorityHeld=" + authorityHeld
+                        + " active=" + lockedForwardActive
+                        + " releasePending=" + lockedForwardReleasePending
+                        + " movementUnavailable=" + movementUnavailable);
+    }
+
+    private void handleArmSnapshotRequest(long callbackGeneration, String callbackSession) {
+        synchronized (lock) {
+            if (!isCurrentLocked(callbackGeneration, callbackSession) || movementUnavailable) {
+                return;
+            }
+        }
+        JsonObject response;
+        try {
+            response = authority.readArmPose();
+        } catch (RuntimeException error) {
+            sendError(callbackGeneration, callbackSession, "arm_snapshot_failed");
+            return;
+        }
+        OutputMessage messageOut;
+        synchronized (lock) {
+            if (!isCurrentLocked(callbackGeneration, callbackSession)) {
+                return;
+            }
+            messageOut = new OutputMessage(callbackGeneration, callbackSession, response.toString());
+        }
+        output.send(messageOut.generation, messageOut.sessionId, messageOut.text);
+    }
+
+    private void handleArmMove(long callbackGeneration, String callbackSession, JsonObject message) {
+        List<UbtRobotMotorPort.MotorMoveCommand> commands;
+        try {
+            commands = parseArmCommands(message);
+        } catch (IllegalArgumentException error) {
+            sendError(callbackGeneration, callbackSession, "arm_invalid_move");
+            return;
+        }
+        String label = primitive(message, "label");
+        JsonObject response;
+        try {
+            synchronized (lock) {
+                if (!isCurrentLocked(callbackGeneration, callbackSession)
+                        || movementUnavailable
+                        || lockedForwardActive) {
+                    return;
+                }
+                response = authority.moveArmPose(commands, label);
+            }
+        } catch (RuntimeException error) {
+            sendError(callbackGeneration, callbackSession, "arm_move_failed");
+            return;
+        }
+        OutputMessage messageOut;
+        synchronized (lock) {
+            if (!isCurrentLocked(callbackGeneration, callbackSession)) {
+                return;
+            }
+            messageOut = new OutputMessage(callbackGeneration, callbackSession, response.toString());
+        }
+        output.send(messageOut.generation, messageOut.sessionId, messageOut.text);
     }
 
     private void onStopTimedOut(long token) {
@@ -486,6 +828,7 @@ public final class RelayAuthorityCoordinator {
         JsonObject ready = new JsonObject();
         ready.addProperty("type", "ready");
         ready.addProperty("leaseId", leaseId);
+        ready.addProperty("generation", authorityGeneration);
         ready.addProperty("intervalMs", 50);
         ready.addProperty("staleMs", STALE_MS);
         return new OutputMessage(generation, sessionId, ready.toString());
@@ -524,6 +867,24 @@ public final class RelayAuthorityCoordinator {
         return object.get(name).getAsString();
     }
 
+    private static void addIfPresent(JsonObject object, String name, String value) {
+        if (value != null && !value.trim().isEmpty()) {
+            object.addProperty(name, value);
+        }
+    }
+
+    private static RobotCatalogEntry.Source actionSource(JsonObject object) {
+        String raw = primitive(object, "source");
+        if (raw == null || raw.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            return RobotCatalogEntry.Source.valueOf(raw);
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
+    }
+
     private static long number(JsonObject object, String name) {
         if (!object.has(name) || !object.get(name).isJsonPrimitive()) {
             throw new IllegalArgumentException(name + " is required");
@@ -536,5 +897,25 @@ public final class RelayAuthorityCoordinator {
             throw new IllegalArgumentException(name + " is required");
         }
         return object.get(name).getAsDouble();
+    }
+
+    private static List<UbtRobotMotorPort.MotorMoveCommand> parseArmCommands(JsonObject object) {
+        ArrayList<UbtRobotMotorPort.MotorMoveCommand> commands = new ArrayList<>();
+        if (!object.has("commands") || !object.get("commands").isJsonArray()) {
+            return commands;
+        }
+        JsonArray array = object.getAsJsonArray("commands");
+        for (int index = 0; index < array.size(); index++) {
+            if (!array.get(index).isJsonObject()) {
+                continue;
+            }
+            JsonObject row = array.get(index).getAsJsonObject();
+            commands.add(new UbtRobotMotorPort.MotorMoveCommand(
+                    (int) number(row, "motorId"),
+                    (int) number(row, "angle"),
+                    row.has("runTimeMs") ? (int) number(row, "runTimeMs") : 850,
+                    row.has("interrupted") && row.get("interrupted").getAsBoolean()));
+        }
+        return commands;
     }
 }

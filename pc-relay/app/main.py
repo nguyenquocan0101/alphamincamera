@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
 from .config import load_config
+from .mbot_wifi import MbotWifiBridge, MbotWifiError
 from .publisher_command import PublisherCommandManager, PublisherCommandStale
 from .publisher_session import (
     PublisherSessionConflict,
@@ -61,9 +62,16 @@ def create_app(config=None) -> FastAPI:
         if not candidate.is_file():
             raise HTTPException(status_code=404, detail="asset not found")
         if candidate == mbot_root / "index.html":
-            content = candidate.read_text(encoding="utf-8").replace(
-                "__ALPHA_ROBOT_SERIAL__",
-                html.escape(config.expected_serial, quote=True),
+            content = (
+                candidate.read_text(encoding="utf-8")
+                .replace(
+                    "__ALPHA_ROBOT_SERIAL__",
+                    html.escape(config.expected_serial, quote=True),
+                )
+                .replace(
+                    "__ALPHA_RELAY_BEARER__",
+                    html.escape(config.relay_key or "", quote=True),
+                )
             )
             return HTMLResponse(content, headers={"Cache-Control": "no-store"})
         return FileResponse(candidate)
@@ -230,6 +238,73 @@ def create_app(config=None) -> FastAPI:
             "command": app.state.publisher_commands.status(robotSerial),
             "movementRelayConnected": state.current_robot(robotSerial) is not None,
         }
+
+    @app.websocket("/ws/mbot")
+    async def mbot_wifi_socket(websocket: WebSocket):
+        client_host = websocket.client.host if websocket.client else ""
+        if client_host not in {"127.0.0.1", "::1", "testclient"}:
+            await websocket.close(code=1008, reason="local browser required")
+            return
+        await websocket.accept()
+        bridge = MbotWifiBridge(config.mbot_wifi_host, config.mbot_wifi_port)
+        try:
+            await bridge.connect()
+            await websocket.send_json({
+                "state": "connected",
+                "connected": True,
+                "message": (
+                    f"Đã kết nối mBot qua Wi-Fi "
+                    f"{config.mbot_wifi_host}:{config.mbot_wifi_port}."
+                ),
+            })
+            while True:
+                payload = await websocket.receive_json()
+                command = payload.get("type")
+                if command == "move":
+                    direction = payload.get("direction", "")
+                    speed = payload.get("speed", 50)
+                    await bridge.move(direction, speed)
+                    await websocket.send_json({
+                        "state": "moving",
+                        "connected": True,
+                        "direction": direction,
+                        "message": f"mBot đang chạy {direction} · {int(speed)}%",
+                    })
+                elif command == "stop":
+                    await bridge.stop()
+                    await websocket.send_json({
+                        "state": "connected",
+                        "connected": True,
+                        "message": "Đã dừng mBot.",
+                    })
+                else:
+                    await websocket.send_json({
+                        "state": "error",
+                        "connected": True,
+                        "message": "Lệnh mBot không hợp lệ.",
+                    })
+        except WebSocketDisconnect:
+            pass
+        except MbotWifiError as exc:
+            try:
+                await websocket.send_json({
+                    "state": "error",
+                    "connected": False,
+                    "message": str(exc),
+                })
+            except Exception:
+                pass
+        except Exception:
+            try:
+                await websocket.send_json({
+                    "state": "error",
+                    "connected": False,
+                    "message": "Kết nối điều khiển mBot bị gián đoạn.",
+                })
+            except Exception:
+                pass
+        finally:
+            await bridge.close()
 
     @app.get("/api/trtc/publisher/command")
     async def trtc_publisher_command(robotSerial: str, request: Request):
